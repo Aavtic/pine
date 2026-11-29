@@ -29,8 +29,8 @@ impl DataType {
             DataType::Str => "str",
             DataType::Pointer(_) => "ptr",
             DataType::Void  => "void",
-            DataType::Boolean => "boolean",
-            DataType::Function{..} => "function",
+            DataType::Boolean => "bool",
+            DataType::Function{..} => "fn",
             DataType::Unknown => "unknown",
             DataType::Unit => "unit",
         }
