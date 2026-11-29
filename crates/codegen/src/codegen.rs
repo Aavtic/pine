@@ -328,11 +328,34 @@ impl<'ctx> CodeGen<'ctx> {
                     .get_terminator()
                     .is_none()
                 {
-                    if let Some(val) = last_value {
-                        self.builder.build_return(Some(&val)).unwrap();
-                    } else {
-                        let zero = self.context.i64_type().const_int(0, false);
-                        self.builder.build_return(Some(&zero)).unwrap();
+                    match (fndef.ret_type.clone(), last_value) {
+                        (DataType::Unit, _) => {
+                            self.builder.build_return(None).unwrap();
+                        },
+                        (expected, Some(last_value_type)) => {
+                            let actual = self.get_basic_type(expected.clone());
+
+                            if last_value_type.get_type() != actual {
+                                return Err(format!(
+                                    "Return type mismatch: expected {:?}, found {:?} in funciton: {}",
+                                    expected,
+                                    last_value_type.get_type(),
+                                    fndef.fn_name.lexeme
+                                ));
+                            }
+                            self.builder.build_return(Some(&last_value_type)).unwrap();
+                        },
+                        (expected, None) => {
+                            // Main function is handled separately by automatically
+                            // returning 0 if nothing is specified
+                            if !is_main_function {
+                                return Err(format!(
+                                        "{} Function must return a value of type {:?}",
+                                        fndef.fn_name.lexeme,
+                                        expected
+                                ));
+                            }
+                        }
                     }
                 }
                 return Ok(None);
@@ -340,7 +363,8 @@ impl<'ctx> CodeGen<'ctx> {
 
             Statement::VariableDeclaration(vardecl) => {
                 let expr = vardecl.clone().value;
-                let val = self.compile_expression(expr.expr, vardecl.data_type.clone())?;
+                let val = self.compile_expression(expr.expr, vardecl.data_type.clone())?
+                    .ok_or_else(|| "Expected value found Unit")?;
 
                 if let Some(variable) = self.variables.get(&vardecl.name) {
                     self.builder.build_store(variable.ptr, val).unwrap();
@@ -388,8 +412,8 @@ impl<'ctx> CodeGen<'ctx> {
                         .compile_expression(
                             assign.value.expr.clone(),
                             Some(variable.datatype.clone()),
-                        )
-                        .unwrap();
+                        )?.ok_or_else(|| "Expected value, found Unit")?;
+
                     self.builder
                         .build_store(variable.ptr, compiled_value)
                         .unwrap();
@@ -406,9 +430,10 @@ impl<'ctx> CodeGen<'ctx> {
             Statement::Return(ret_stmt) => {
                 let ret_ty = self.current_fn.as_ref().unwrap().datatype.clone();
                 if let Some(expr) = &ret_stmt.value {
-                    let value = self.compile_expression(expr.expr.clone(), Some(ret_ty))?;
+                    let value = self.compile_expression(expr.expr.clone(), Some(ret_ty))?
+                        .ok_or_else(|| "Expected value found Unit")?;
                     self.builder.build_return(Some(&value)).unwrap();
-                    return Ok(Some(value.as_basic_value_enum()));
+                    return Ok(None);
                 } else {
                     let function = self.current_fn.clone().unwrap();
                     if function.datatype != DataType::Void {
@@ -437,7 +462,7 @@ impl<'ctx> CodeGen<'ctx> {
 
             Statement::Expr(expr) => {
                 let value = self.compile_expression(expr.expr.clone(), Some(expr.ty.clone()))?;
-                return Ok(Some(value.as_basic_value_enum()));
+                return Ok(value);
             }
 
             Statement::Import(importStmt) => {
@@ -450,10 +475,12 @@ impl<'ctx> CodeGen<'ctx> {
         &mut self,
         expression: Expr,
         expected: Option<DataType>,
-    ) -> Result<BasicValueEnum<'ctx>, String> {
+    ) -> Result<Option<BasicValueEnum<'ctx>>, String> { // It is Option<BasicValueEnum because None
+                                                        // represents Unit type which can't be
+                                                        // represented in llvm>
         // Todo : Check expected
         match expression {
-            Expr::Literal(lit) => self.compile_value(lit, expected),
+            Expr::Literal(lit) => self.compile_value(lit, expected).map(Some),
 
             Expr::Variable { name, .. } => {
                 let variable = self
@@ -467,26 +494,27 @@ impl<'ctx> CodeGen<'ctx> {
 
                 // TODO:
                 // Return the corresponding type
-                Ok(val.as_basic_value_enum())
+                Ok(Some(val.as_basic_value_enum()))
             }
 
             Expr::Unary { op, right } => {
-                let val = self.compile_expression(right.expr, Some(right.ty))?;
+                let val = self.compile_expression(right.expr, Some(right.ty))?
+                    .ok_or_else(|| "Expected value found Unit")?;
 
                 match op {
                     ast::UnaryOp::Bang => {
-                        return Ok(self
+                        return Ok(Some(self
                             .builder
                             .build_not(val.into_int_value(), "not")
                             .unwrap()
-                            .as_basic_value_enum());
+                            .as_basic_value_enum()));
                     }
                     ast::UnaryOp::Minus => {
-                        return Ok(self
+                        return Ok(Some(self
                             .builder
                             .build_int_neg(val.into_int_value(), "neg")
                             .unwrap()
-                            .as_basic_value_enum());
+                            .as_basic_value_enum()));
                     }
                 }
             }
@@ -505,199 +533,199 @@ impl<'ctx> CodeGen<'ctx> {
                     // TODO: This depends on type. check if it is float then act accordingly
                     BinaryOp::Plus => {
                         return Ok(match ty {
-                            DataType::I32 => self
+                            DataType::I32 => Some(self
                                 .builder
-                                .build_int_add(l.into_int_value(), r.into_int_value(), "add")
+                                .build_int_add(l.expect("Expected value, found Unit").into_int_value(), r.expect("Expected value, found Unit").into_int_value(), "add")
                                 .unwrap()
-                                .as_basic_value_enum(),
-                            DataType::I64 => self
+                                .as_basic_value_enum()),
+                            DataType::I64 => Some(self
                                 .builder
-                                .build_int_add(l.into_int_value(), r.into_int_value(), "add")
+                                .build_int_add(l.expect("Expected value, found Unit").into_int_value(), r.expect("Expected value, found Unit").into_int_value(), "add")
                                 .unwrap()
-                                .as_basic_value_enum(),
-                            DataType::U32 => self
+                                .as_basic_value_enum()),
+                            DataType::U32 => Some(self
                                 .builder
-                                .build_int_add(l.into_int_value(), r.into_int_value(), "add")
+                                .build_int_add(l.expect("Expected value, found Unit").into_int_value(), r.expect("Expected value, found Unit").into_int_value(), "add")
                                 .unwrap()
-                                .as_basic_value_enum(),
-                            DataType::U64 => self
+                                .as_basic_value_enum()),
+                            DataType::U64 => Some(self
                                 .builder
-                                .build_int_add(l.into_int_value(), r.into_int_value(), "add")
+                                .build_int_add(l.expect("Expected value, found Unit").into_int_value(), r.expect("Expected value, found Unit").into_int_value(), "add")
                                 .unwrap()
-                                .as_basic_value_enum(),
-                            DataType::F32 => self
+                                .as_basic_value_enum()),
+                            DataType::F32 => Some(self
                                 .builder
-                                .build_float_add(l.into_float_value(), r.into_float_value(), "add")
+                                .build_float_add(l.expect("Expected value, found Unit").into_float_value(), r.expect("Expected value, found Unit").into_float_value(), "add")
                                 .unwrap()
-                                .as_basic_value_enum(),
-                            DataType::F64 => self
+                                .as_basic_value_enum()),
+                            DataType::F64 => Some(self
                                 .builder
-                                .build_float_add(l.into_float_value(), r.into_float_value(), "add")
+                                .build_float_add(l.expect("Expected value, found Unit").into_float_value(), r.expect("Expected value, found Unit").into_float_value(), "add")
                                 .unwrap()
-                                .as_basic_value_enum(),
+                                .as_basic_value_enum()),
 
                             _ => unimplemented!(),
                         });
                     }
                     BinaryOp::Minus => {
                         return Ok(match ty {
-                            DataType::I32 => self
+                            DataType::I32 => Some(self
                                 .builder
-                                .build_int_sub(l.into_int_value(), r.into_int_value(), "sub")
+                                .build_int_sub(l.expect("Expected value, found Unit").into_int_value(), r.expect("Expected value, found Unit").into_int_value(), "sub")
                                 .unwrap()
-                                .as_basic_value_enum(),
-                            DataType::I64 => self
+                                .as_basic_value_enum()),
+                            DataType::I64 => Some(self
                                 .builder
-                                .build_int_sub(l.into_int_value(), r.into_int_value(), "sub")
+                                .build_int_sub(l.expect("Expected value, found Unit").into_int_value(), r.expect("Expected value, found Unit").into_int_value(), "sub")
                                 .unwrap()
-                                .as_basic_value_enum(),
-                            DataType::U32 => self
+                                .as_basic_value_enum()),
+                            DataType::U32 => Some(self
                                 .builder
-                                .build_int_sub(l.into_int_value(), r.into_int_value(), "sub")
+                                .build_int_sub(l.expect("Expected value, found Unit").into_int_value(), r.expect("Expected value, found Unit").into_int_value(), "sub")
                                 .unwrap()
-                                .as_basic_value_enum(),
-                            DataType::U64 => self
+                                .as_basic_value_enum()),
+                            DataType::U64 => Some(self
                                 .builder
-                                .build_int_sub(l.into_int_value(), r.into_int_value(), "sub")
+                                .build_int_sub(l.expect("Expected value, found Unit").into_int_value(), r.expect("Expected value, found Unit").into_int_value(), "sub")
                                 .unwrap()
-                                .as_basic_value_enum(),
-                            DataType::F32 => self
+                                .as_basic_value_enum()),
+                            DataType::F32 => Some(self
                                 .builder
-                                .build_float_sub(l.into_float_value(), r.into_float_value(), "sub")
+                                .build_float_sub(l.expect("Expected value, found Unit").into_float_value(), r.expect("Expected value, found Unit").into_float_value(), "sub")
                                 .unwrap()
-                                .as_basic_value_enum(),
-                            DataType::F64 => self
+                                .as_basic_value_enum()),
+                            DataType::F64 => Some(self
                                 .builder
-                                .build_float_sub(l.into_float_value(), r.into_float_value(), "sub")
+                                .build_float_sub(l.expect("Expected value, found Unit").into_float_value(), r.expect("Expected value, found Unit").into_float_value(), "sub")
                                 .unwrap()
-                                .as_basic_value_enum(),
+                                .as_basic_value_enum()),
 
                             _ => unimplemented!(),
                         });
                     }
                     BinaryOp::Star => {
                         return Ok(match ty {
-                            DataType::I32 => self
+                            DataType::I32 => Some(self
                                 .builder
-                                .build_int_mul(l.into_int_value(), r.into_int_value(), "mul")
+                                .build_int_mul(l.expect("Expected value, found Unit").into_int_value(), r.expect("Expected value, found Unit").into_int_value(), "mul")
                                 .unwrap()
-                                .as_basic_value_enum(),
-                            DataType::I64 => self
+                                .as_basic_value_enum()),
+                            DataType::I64 => Some(self
                                 .builder
-                                .build_int_mul(l.into_int_value(), r.into_int_value(), "mul")
+                                .build_int_mul(l.expect("Expected value, found Unit").into_int_value(), r.expect("Expected value, found Unit").into_int_value(), "mul")
                                 .unwrap()
-                                .as_basic_value_enum(),
-                            DataType::U32 => self
+                                .as_basic_value_enum()),
+                            DataType::U32 => Some(self
                                 .builder
-                                .build_int_mul(l.into_int_value(), r.into_int_value(), "mul")
+                                .build_int_mul(l.expect("Expected value, found Unit").into_int_value(), r.expect("Expected value, found Unit").into_int_value(), "mul")
                                 .unwrap()
-                                .as_basic_value_enum(),
-                            DataType::U64 => self
+                                .as_basic_value_enum()),
+                            DataType::U64 => Some(self
                                 .builder
-                                .build_int_mul(l.into_int_value(), r.into_int_value(), "mul")
+                                .build_int_mul(l.expect("Expected value, found Unit").into_int_value(), r.expect("Expected value, found Unit").into_int_value(), "mul")
                                 .unwrap()
-                                .as_basic_value_enum(),
-                            DataType::F32 => self
+                                .as_basic_value_enum()),
+                            DataType::F32 => Some(self
                                 .builder
-                                .build_float_mul(l.into_float_value(), r.into_float_value(), "mul")
+                                .build_float_mul(l.expect("Expected value, found Unit").into_float_value(), r.expect("Expected value, found Unit").into_float_value(), "mul")
                                 .unwrap()
-                                .as_basic_value_enum(),
-                            DataType::F64 => self
+                                .as_basic_value_enum()),
+                            DataType::F64 => Some(self
                                 .builder
-                                .build_float_mul(l.into_float_value(), r.into_float_value(), "mul")
+                                .build_float_mul(l.expect("Expected value, found Unit").into_float_value(), r.expect("Expected value, found Unit").into_float_value(), "mul")
                                 .unwrap()
-                                .as_basic_value_enum(),
+                                .as_basic_value_enum()),
 
                             _ => unimplemented!(),
                         });
                     }
                     BinaryOp::Slash => {
                         return Ok(match ty {
-                            DataType::I32 => self
+                            DataType::I32 => Some(self
                                 .builder
-                                .build_int_signed_div(l.into_int_value(), r.into_int_value(), "div")
+                                .build_int_signed_div(l.expect("Expected value, found Unit").into_int_value(), r.expect("Expected value, found Unit").into_int_value(), "div")
                                 .unwrap()
-                                .as_basic_value_enum(),
-                            DataType::I64 => self
+                                .as_basic_value_enum()),
+                            DataType::I64 => Some(self
                                 .builder
-                                .build_int_signed_div(l.into_int_value(), r.into_int_value(), "div")
+                                .build_int_signed_div(l.expect("Expected value, found Unit").into_int_value(), r.expect("Expected value, found Unit").into_int_value(), "div")
                                 .unwrap()
-                                .as_basic_value_enum(),
-                            DataType::U32 => self
+                                .as_basic_value_enum()),
+                            DataType::U32 => Some(self
                                 .builder
-                                .build_int_signed_div(l.into_int_value(), r.into_int_value(), "div")
+                                .build_int_signed_div(l.expect("Expected value, found Unit").into_int_value(), r.expect("Expected value, found Unit").into_int_value(), "div")
                                 .unwrap()
-                                .as_basic_value_enum(),
-                            DataType::U64 => self
+                                .as_basic_value_enum()),
+                            DataType::U64 => Some(self
                                 .builder
-                                .build_int_signed_div(l.into_int_value(), r.into_int_value(), "div")
+                                .build_int_signed_div(l.expect("Expected value, found Unit").into_int_value(), r.expect("Expected value, found Unit").into_int_value(), "div")
                                 .unwrap()
-                                .as_basic_value_enum(),
-                            DataType::F32 => self
+                                .as_basic_value_enum()),
+                            DataType::F32 => Some(self
                                 .builder
-                                .build_float_div(l.into_float_value(), r.into_float_value(), "div")
+                                .build_float_div(l.expect("Expected value, found Unit").into_float_value(), r.expect("Expected value, found Unit").into_float_value(), "div")
                                 .unwrap()
-                                .as_basic_value_enum(),
-                            DataType::F64 => self
+                                .as_basic_value_enum()),
+                            DataType::F64 => Some(self
                                 .builder
-                                .build_float_div(l.into_float_value(), r.into_float_value(), "div")
+                                .build_float_div(l.expect("Expected value, found Unit").into_float_value(), r.expect("Expected value, found Unit").into_float_value(), "div")
                                 .unwrap()
-                                .as_basic_value_enum(),
+                                .as_basic_value_enum()),
 
                             _ => unimplemented!(),
                         });
                     }
                     BinaryOp::Mod => {
                         return Ok(match ty {
-                            DataType::I32 => self
+                            DataType::I32 => Some(self
                                 .builder
-                                .build_int_signed_rem(l.into_int_value(), r.into_int_value(), "mod")
+                                .build_int_signed_rem(l.expect("Expected value, found Unit").into_int_value(), r.expect("Expected value, found Unit").into_int_value(), "mod")
                                 .unwrap()
-                                .as_basic_value_enum(),
-                            DataType::I64 => self
+                                .as_basic_value_enum()),
+                            DataType::I64 => Some(self
                                 .builder
-                                .build_int_signed_rem(l.into_int_value(), r.into_int_value(), "mod")
+                                .build_int_signed_rem(l.expect("Expected value, found Unit").into_int_value(), r.expect("Expected value, found Unit").into_int_value(), "mod")
                                 .unwrap()
-                                .as_basic_value_enum(),
-                            DataType::U32 => self
+                                .as_basic_value_enum()),
+                            DataType::U32 => Some(self
                                 .builder
-                                .build_int_signed_rem(l.into_int_value(), r.into_int_value(), "mod")
+                                .build_int_signed_rem(l.expect("Expected value, found Unit").into_int_value(), r.expect("Expected value, found Unit").into_int_value(), "mod")
                                 .unwrap()
-                                .as_basic_value_enum(),
-                            DataType::U64 => self
+                                .as_basic_value_enum()),
+                            DataType::U64 => Some(self
                                 .builder
-                                .build_int_signed_rem(l.into_int_value(), r.into_int_value(), "mod")
+                                .build_int_signed_rem(l.expect("Expected value, found Unit").into_int_value(), r.expect("Expected value, found Unit").into_int_value(), "mod")
                                 .unwrap()
-                                .as_basic_value_enum(),
-                            DataType::F32 => self
+                                .as_basic_value_enum()),
+                            DataType::F32 => Some(self
                                 .builder
-                                .build_float_rem(l.into_float_value(), r.into_float_value(), "mod")
+                                .build_float_rem(l.expect("Expected value, found Unit").into_float_value(), r.expect("Expected value, found Unit").into_float_value(), "mod")
                                 .unwrap()
-                                .as_basic_value_enum(),
-                            DataType::F64 => self
+                                .as_basic_value_enum()),
+                            DataType::F64 => Some(self
                                 .builder
-                                .build_float_rem(l.into_float_value(), r.into_float_value(), "mod")
+                                .build_float_rem(l.expect("Expected value, found Unit").into_float_value(), r.expect("Expected value, found Unit").into_float_value(), "mod")
                                 .unwrap()
-                                .as_basic_value_enum(),
+                                .as_basic_value_enum()),
 
                             _ => unimplemented!(),
                         });
                     }
 
                     BinaryOp::And => {
-                        return Ok(self
+                        return Ok(Some(self
                             .builder
-                            .build_and(l.into_int_value(), r.into_int_value(), "and")
+                            .build_and(l.expect("Expected value, found Unit").into_int_value(), r.expect("Expected value, found Unit").into_int_value(), "and")
                             .unwrap()
-                            .as_basic_value_enum());
+                            .as_basic_value_enum()));
                     }
 
                     BinaryOp::Or => {
-                        return Ok(self
+                        return Ok(Some(self
                             .builder
-                            .build_or(l.into_int_value(), r.into_int_value(), "or")
+                            .build_or(l.expect("Expected value, found Unit").into_int_value(), r.expect("Expected value, found Unit").into_int_value(), "or")
                             .unwrap()
-                            .as_basic_value_enum());
+                            .as_basic_value_enum()));
                     }
 
                     BinaryOp::Lesser => match ty {
@@ -706,96 +734,96 @@ impl<'ctx> CodeGen<'ctx> {
                                 .builder
                                 .build_int_compare(
                                     IntPredicate::SLT,
-                                    l.into_int_value(),
-                                    r.into_int_value(),
+                                    l.expect("Expected value, found Unit").into_int_value(),
+                                    r.expect("Expected value, found Unit").into_int_value(),
                                     "lt",
                                 )
                                 .unwrap();
-                            Ok(self
+                            Ok(Some(self
                                 .builder
                                 .build_int_z_extend(cmp, self.context.i64_type(), "ext")
                                 .unwrap()
-                                .as_basic_value_enum())
+                                .as_basic_value_enum()))
                         }
                         DataType::I64 => {
                             let cmp = self
                                 .builder
                                 .build_int_compare(
                                     IntPredicate::SLT,
-                                    l.into_int_value(),
-                                    r.into_int_value(),
+                                    l.expect("Expected value, found Unit").into_int_value(),
+                                    r.expect("Expected value, found Unit").into_int_value(),
                                     "lt",
                                 )
                                 .unwrap();
-                            Ok(self
+                            Ok(Some(self
                                 .builder
                                 .build_int_z_extend(cmp, self.context.i64_type(), "ext")
                                 .unwrap()
-                                .as_basic_value_enum())
+                                .as_basic_value_enum()))
                         }
                         DataType::U32 => {
-                            let cmp = self
+                            let cmp = Some(self
                                 .builder
                                 .build_int_compare(
                                     IntPredicate::SLT,
-                                    l.into_int_value(),
-                                    r.into_int_value(),
+                                    l.expect("Expected value, found Unit").into_int_value(),
+                                    r.expect("Expected value, found Unit").into_int_value(),
                                     "lt",
                                 )
-                                .unwrap();
+                                .unwrap());
                             Ok(self
                                 .builder
-                                .build_int_z_extend(cmp, self.context.i64_type(), "ext")
+                                .build_int_z_extend(cmp.unwrap(), self.context.i64_type(), "ext")
                                 .unwrap()
-                                .as_basic_value_enum())
+                                .as_basic_value_enum()).map(Some)
                         }
                         DataType::U64 => {
                             let cmp = self
                                 .builder
                                 .build_int_compare(
                                     IntPredicate::SLT,
-                                    l.into_int_value(),
-                                    r.into_int_value(),
+                                    l.expect("Expected value, found Unit").into_int_value(),
+                                    r.expect("Expected value, found Unit").into_int_value(),
                                     "lt",
                                 )
                                 .unwrap();
-                            Ok(self
+                            Ok(Some(self
                                 .builder
                                 .build_int_z_extend(cmp, self.context.i64_type(), "ext")
                                 .unwrap()
-                                .as_basic_value_enum())
+                                .as_basic_value_enum()))
                         }
                         DataType::F32 => {
                             let cmp = self
                                 .builder
                                 .build_float_compare(
                                     FloatPredicate::OLT,
-                                    l.into_float_value(),
-                                    r.into_float_value(),
+                                    l.expect("Expected value, found Unit").into_float_value(),
+                                    r.expect("Expected value, found Unit").into_float_value(),
                                     "lt",
                                 )
                                 .unwrap();
-                            Ok(self
+                            Ok(Some(self
                                 .builder
                                 .build_int_z_extend(cmp, self.context.i64_type(), "ext")
                                 .unwrap()
-                                .as_basic_value_enum())
+                                .as_basic_value_enum()))
                         }
                         DataType::F64 => {
                             let cmp = self
                                 .builder
                                 .build_float_compare(
                                     FloatPredicate::OLT,
-                                    l.into_float_value(),
-                                    r.into_float_value(),
+                                    l.expect("Expected value, found Unit").into_float_value(),
+                                    r.expect("Expected value, found Unit").into_float_value(),
                                     "lt",
                                 )
                                 .unwrap();
-                            Ok(self
+                            Ok(Some(self
                                 .builder
                                 .build_int_z_extend(cmp, self.context.i64_type(), "ext")
                                 .unwrap()
-                                .as_basic_value_enum())
+                                .as_basic_value_enum()))
                         }
 
                         _ => unimplemented!(),
@@ -806,96 +834,96 @@ impl<'ctx> CodeGen<'ctx> {
                                 .builder
                                 .build_int_compare(
                                     IntPredicate::SGT,
-                                    l.into_int_value(),
-                                    r.into_int_value(),
+                                    l.expect("Expected value, found Unit").into_int_value(),
+                                    r.expect("Expected value, found Unit").into_int_value(),
                                     "gt",
                                 )
                                 .unwrap();
-                            Ok(self
+                            Ok(Some(self
                                 .builder
                                 .build_int_z_extend(cmp, self.context.i64_type(), "ext")
                                 .unwrap()
-                                .as_basic_value_enum())
+                                .as_basic_value_enum()))
                         }
                         DataType::I64 => {
                             let cmp = self
                                 .builder
                                 .build_int_compare(
                                     IntPredicate::SGT,
-                                    l.into_int_value(),
-                                    r.into_int_value(),
+                                    l.expect("Expected value, found Unit").into_int_value(),
+                                    r.expect("Expected value, found Unit").into_int_value(),
                                     "gt",
                                 )
                                 .unwrap();
-                            Ok(self
+                            Ok(Some(self
                                 .builder
                                 .build_int_z_extend(cmp, self.context.i64_type(), "ext")
                                 .unwrap()
-                                .as_basic_value_enum())
+                                .as_basic_value_enum()))
                         }
                         DataType::U32 => {
                             let cmp = self
                                 .builder
                                 .build_int_compare(
                                     IntPredicate::SGT,
-                                    l.into_int_value(),
-                                    r.into_int_value(),
+                                    l.expect("Expected value, found Unit").into_int_value(),
+                                    r.expect("Expected value, found Unit").into_int_value(),
                                     "gt",
                                 )
                                 .unwrap();
-                            Ok(self
+                            Ok(Some(self
                                 .builder
                                 .build_int_z_extend(cmp, self.context.i64_type(), "ext")
                                 .unwrap()
-                                .as_basic_value_enum())
+                                .as_basic_value_enum()))
                         }
                         DataType::U64 => {
                             let cmp = self
                                 .builder
                                 .build_int_compare(
                                     IntPredicate::SGT,
-                                    l.into_int_value(),
-                                    r.into_int_value(),
+                                    l.expect("Expected value, found Unit").into_int_value(),
+                                    r.expect("Expected value, found Unit").into_int_value(),
                                     "gt",
                                 )
                                 .unwrap();
-                            Ok(self
+                            Ok(Some(self
                                 .builder
                                 .build_int_z_extend(cmp, self.context.i64_type(), "ext")
                                 .unwrap()
-                                .as_basic_value_enum())
+                                .as_basic_value_enum()))
                         }
                         DataType::F32 => {
                             let cmp = self
                                 .builder
                                 .build_float_compare(
                                     FloatPredicate::OGT,
-                                    l.into_float_value(),
-                                    r.into_float_value(),
+                                    l.expect("Expected value, found Unit").into_float_value(),
+                                    r.expect("Expected value, found Unit").into_float_value(),
                                     "gt",
                                 )
                                 .unwrap();
-                            Ok(self
+                            Ok(Some(self
                                 .builder
                                 .build_int_z_extend(cmp, self.context.i64_type(), "ext")
                                 .unwrap()
-                                .as_basic_value_enum())
+                                .as_basic_value_enum()))
                         }
                         DataType::F64 => {
                             let cmp = self
                                 .builder
                                 .build_float_compare(
                                     FloatPredicate::OGT,
-                                    l.into_float_value(),
-                                    r.into_float_value(),
+                                    l.expect("Expected value, found Unit").into_float_value(),
+                                    r.expect("Expected value, found Unit").into_float_value(),
                                     "gt",
                                 )
                                 .unwrap();
-                            Ok(self
+                            Ok(Some(self
                                 .builder
                                 .build_int_z_extend(cmp, self.context.i64_type(), "ext")
                                 .unwrap()
-                                .as_basic_value_enum())
+                                .as_basic_value_enum()))
                         }
 
                         _ => unimplemented!(),
@@ -906,96 +934,96 @@ impl<'ctx> CodeGen<'ctx> {
                                 .builder
                                 .build_int_compare(
                                     IntPredicate::SLE,
-                                    l.into_int_value(),
-                                    r.into_int_value(),
+                                    l.expect("Expected value, found Unit").into_int_value(),
+                                    r.expect("Expected value, found Unit").into_int_value(),
                                     "le",
                                 )
                                 .unwrap();
-                            Ok(self
+                            Ok(Some(self
                                 .builder
                                 .build_int_z_extend(cmp, self.context.i64_type(), "ext")
                                 .unwrap()
-                                .as_basic_value_enum())
+                                .as_basic_value_enum()))
                         }
                         DataType::I64 => {
                             let cmp = self
                                 .builder
                                 .build_int_compare(
                                     IntPredicate::SLE,
-                                    l.into_int_value(),
-                                    r.into_int_value(),
+                                    l.expect("Expected value, found Unit").into_int_value(),
+                                    r.expect("Expected value, found Unit").into_int_value(),
                                     "le",
                                 )
                                 .unwrap();
-                            Ok(self
+                            Ok(Some(self
                                 .builder
                                 .build_int_z_extend(cmp, self.context.i64_type(), "ext")
                                 .unwrap()
-                                .as_basic_value_enum())
+                                .as_basic_value_enum()))
                         }
                         DataType::U32 => {
                             let cmp = self
                                 .builder
                                 .build_int_compare(
                                     IntPredicate::SLE,
-                                    l.into_int_value(),
-                                    r.into_int_value(),
+                                    l.expect("Expected value, found Unit").into_int_value(),
+                                    r.expect("Expected value, found Unit").into_int_value(),
                                     "le",
                                 )
                                 .unwrap();
-                            Ok(self
+                            Ok(Some(self
                                 .builder
                                 .build_int_z_extend(cmp, self.context.i64_type(), "ext")
                                 .unwrap()
-                                .as_basic_value_enum())
+                                .as_basic_value_enum()))
                         }
                         DataType::U64 => {
                             let cmp = self
                                 .builder
                                 .build_int_compare(
                                     IntPredicate::SLE,
-                                    l.into_int_value(),
-                                    r.into_int_value(),
+                                    l.expect("Expected value, found Unit").into_int_value(),
+                                    r.expect("Expected value, found Unit").into_int_value(),
                                     "le",
                                 )
                                 .unwrap();
-                            Ok(self
+                            Ok(Some(self
                                 .builder
                                 .build_int_z_extend(cmp, self.context.i64_type(), "ext")
                                 .unwrap()
-                                .as_basic_value_enum())
+                                .as_basic_value_enum()))
                         }
                         DataType::F32 => {
                             let cmp = self
                                 .builder
                                 .build_float_compare(
                                     FloatPredicate::OLE,
-                                    l.into_float_value(),
-                                    r.into_float_value(),
+                                    l.expect("Expected value, found Unit").into_float_value(),
+                                    r.expect("Expected value, found Unit").into_float_value(),
                                     "le",
                                 )
                                 .unwrap();
-                            Ok(self
+                            Ok(Some(self
                                 .builder
                                 .build_int_z_extend(cmp, self.context.i64_type(), "ext")
                                 .unwrap()
-                                .as_basic_value_enum())
+                                .as_basic_value_enum()))
                         }
                         DataType::F64 => {
                             let cmp = self
                                 .builder
                                 .build_float_compare(
                                     FloatPredicate::OLE,
-                                    l.into_float_value(),
-                                    r.into_float_value(),
+                                    l.expect("Expected value, found Unit").into_float_value(),
+                                    r.expect("Expected value, found Unit").into_float_value(),
                                     "le",
                                 )
                                 .unwrap();
-                            Ok(self
+                            Ok(Some(self
                                 .builder
                                 .build_int_z_extend(cmp, self.context.i64_type(), "ext")
                                 .unwrap()
-                                .as_basic_value_enum())
+                                .as_basic_value_enum()))
                         }
 
                         _ => unimplemented!(),
@@ -1006,96 +1034,96 @@ impl<'ctx> CodeGen<'ctx> {
                                 .builder
                                 .build_int_compare(
                                     IntPredicate::SGT,
-                                    l.into_int_value(),
-                                    r.into_int_value(),
+                                    l.expect("Expected value, found Unit").into_int_value(),
+                                    r.expect("Expected value, found Unit").into_int_value(),
                                     "ge",
                                 )
                                 .unwrap();
-                            Ok(self
+                            Ok(Some(self
                                 .builder
                                 .build_int_z_extend(cmp, self.context.i64_type(), "ext")
                                 .unwrap()
-                                .as_basic_value_enum())
+                                .as_basic_value_enum()))
                         }
                         DataType::I64 => {
                             let cmp = self
                                 .builder
                                 .build_int_compare(
                                     IntPredicate::SGT,
-                                    l.into_int_value(),
-                                    r.into_int_value(),
+                                    l.expect("Expected value, found Unit").into_int_value(),
+                                    r.expect("Expected value, found Unit").into_int_value(),
                                     "ge",
                                 )
                                 .unwrap();
-                            Ok(self
+                            Ok(Some(self
                                 .builder
                                 .build_int_z_extend(cmp, self.context.i64_type(), "ext")
                                 .unwrap()
-                                .as_basic_value_enum())
+                                .as_basic_value_enum()))
                         }
                         DataType::U32 => {
                             let cmp = self
                                 .builder
                                 .build_int_compare(
                                     IntPredicate::SGT,
-                                    l.into_int_value(),
-                                    r.into_int_value(),
+                                    l.expect("Expected value, found Unit").into_int_value(),
+                                    r.expect("Expected value, found Unit").into_int_value(),
                                     "ge",
                                 )
                                 .unwrap();
-                            Ok(self
+                            Ok(Some(self
                                 .builder
                                 .build_int_z_extend(cmp, self.context.i64_type(), "ext")
                                 .unwrap()
-                                .as_basic_value_enum())
+                                .as_basic_value_enum()))
                         }
                         DataType::U64 => {
                             let cmp = self
                                 .builder
                                 .build_int_compare(
                                     IntPredicate::SGT,
-                                    l.into_int_value(),
-                                    r.into_int_value(),
+                                    l.expect("Expected value, found Unit").into_int_value(),
+                                    r.expect("Expected value, found Unit").into_int_value(),
                                     "ge",
                                 )
                                 .unwrap();
-                            Ok(self
+                            Ok(Some(self
                                 .builder
                                 .build_int_z_extend(cmp, self.context.i64_type(), "ext")
                                 .unwrap()
-                                .as_basic_value_enum())
+                                .as_basic_value_enum()))
                         }
                         DataType::F32 => {
                             let cmp = self
                                 .builder
                                 .build_float_compare(
                                     FloatPredicate::OGE,
-                                    l.into_float_value(),
-                                    r.into_float_value(),
+                                    l.expect("Expected value, found Unit").into_float_value(),
+                                    r.expect("Expected value, found Unit").into_float_value(),
                                     "ge",
                                 )
                                 .unwrap();
-                            Ok(self
+                            Ok(Some(self
                                 .builder
                                 .build_int_z_extend(cmp, self.context.i64_type(), "ext")
                                 .unwrap()
-                                .as_basic_value_enum())
+                                .as_basic_value_enum()))
                         }
                         DataType::F64 => {
                             let cmp = self
                                 .builder
                                 .build_float_compare(
                                     FloatPredicate::OGE,
-                                    l.into_float_value(),
-                                    r.into_float_value(),
+                                    l.expect("Expected value, found Unit").into_float_value(),
+                                    r.expect("Expected value, found Unit").into_float_value(),
                                     "ge",
                                 )
                                 .unwrap();
-                            Ok(self
+                            Ok(Some(self
                                 .builder
                                 .build_int_z_extend(cmp, self.context.i64_type(), "ext")
                                 .unwrap()
-                                .as_basic_value_enum())
+                                .as_basic_value_enum()))
                         }
 
                         _ => unimplemented!(),
@@ -1106,8 +1134,8 @@ impl<'ctx> CodeGen<'ctx> {
                                 .builder
                                 .build_int_compare(
                                     IntPredicate::EQ,
-                                    l.into_int_value(),
-                                    r.into_int_value(),
+                                    l.expect("Expected value, found Unit").into_int_value(),
+                                    r.expect("Expected value, found Unit").into_int_value(),
                                     "eq",
                                 )
                                 .unwrap()
@@ -1116,8 +1144,8 @@ impl<'ctx> CodeGen<'ctx> {
                                 .builder
                                 .build_int_compare(
                                     IntPredicate::EQ,
-                                    l.into_int_value(),
-                                    r.into_int_value(),
+                                    l.expect("Expected value, found Unit").into_int_value(),
+                                    r.expect("Expected value, found Unit").into_int_value(),
                                     "eq",
                                 )
                                 .unwrap()
@@ -1126,8 +1154,8 @@ impl<'ctx> CodeGen<'ctx> {
                                 .builder
                                 .build_int_compare(
                                     IntPredicate::EQ,
-                                    l.into_int_value(),
-                                    r.into_int_value(),
+                                    l.expect("Expected value, found Unit").into_int_value(),
+                                    r.expect("Expected value, found Unit").into_int_value(),
                                     "eq",
                                 )
                                 .unwrap()
@@ -1136,8 +1164,8 @@ impl<'ctx> CodeGen<'ctx> {
                                 .builder
                                 .build_int_compare(
                                     IntPredicate::EQ,
-                                    l.into_int_value(),
-                                    r.into_int_value(),
+                                    l.expect("Expected value, found Unit").into_int_value(),
+                                    r.expect("Expected value, found Unit").into_int_value(),
                                     "eq",
                                 )
                                 .unwrap()
@@ -1146,8 +1174,8 @@ impl<'ctx> CodeGen<'ctx> {
                                 .builder
                                 .build_float_compare(
                                     FloatPredicate::OEQ,
-                                    l.into_float_value(),
-                                    r.into_float_value(),
+                                    l.expect("Expected value, found Unit").into_float_value(),
+                                    r.expect("Expected value, found Unit").into_float_value(),
                                     "eq",
                                 )
                                 .unwrap()
@@ -1156,8 +1184,8 @@ impl<'ctx> CodeGen<'ctx> {
                                 .builder
                                 .build_float_compare(
                                     FloatPredicate::OEQ,
-                                    l.into_float_value(),
-                                    r.into_float_value(),
+                                    l.expect("Expected value, found Unit").into_float_value(),
+                                    r.expect("Expected value, found Unit").into_float_value(),
                                     "eq",
                                 )
                                 .unwrap()
@@ -1169,8 +1197,8 @@ impl<'ctx> CodeGen<'ctx> {
                                 .builder
                                 .build_int_compare(
                                     IntPredicate::EQ,
-                                    l.into_int_value(),
-                                    r.into_int_value(),
+                                    l.expect("Expected value, found Unit").into_int_value(),
+                                    r.expect("Expected value, found Unit").into_int_value(),
                                     "eq",
                                 )
                                 .unwrap()
@@ -1187,7 +1215,7 @@ impl<'ctx> CodeGen<'ctx> {
                                 );
                                 let call = self
                                     .builder
-                                    .build_call(strcmp_fn, &[l.into(), r.into()], "")
+                                    .build_call(strcmp_fn, &[l.expect("Expected value, found Unit").into(), r.expect("Expected value, found Unit").into()], "")
                                     .unwrap();
 
                                 call.try_as_basic_value()
@@ -1208,7 +1236,7 @@ impl<'ctx> CodeGen<'ctx> {
                                     "ext",
                                 )
                                 .unwrap()
-                                .as_basic_value_enum()),
+                                .as_basic_value_enum()).map(Some),
                             DataType::U64 => Ok(self
                                 .builder
                                 .build_int_z_extend(
@@ -1217,7 +1245,7 @@ impl<'ctx> CodeGen<'ctx> {
                                     "ext",
                                 )
                                 .unwrap()
-                                .as_basic_value_enum()),
+                                .as_basic_value_enum()).map(Some),
                             DataType::I32 => Ok(self
                                 .builder
                                 .build_int_z_extend(
@@ -1226,7 +1254,7 @@ impl<'ctx> CodeGen<'ctx> {
                                     "ext",
                                 )
                                 .unwrap()
-                                .as_basic_value_enum()),
+                                .as_basic_value_enum()).map(Some),
                             DataType::I64 => Ok(self
                                 .builder
                                 .build_int_z_extend(
@@ -1235,7 +1263,7 @@ impl<'ctx> CodeGen<'ctx> {
                                     "ext",
                                 )
                                 .unwrap()
-                                .as_basic_value_enum()),
+                                .as_basic_value_enum()).map(Some),
                             DataType::F32 => Ok(self
                                 .builder
                                 .build_float_ext(
@@ -1244,7 +1272,7 @@ impl<'ctx> CodeGen<'ctx> {
                                     "ext",
                                 )
                                 .unwrap()
-                                .as_basic_value_enum()),
+                                .as_basic_value_enum()).map(Some),
                             DataType::F64 => Ok(self
                                 .builder
                                 .build_float_ext(
@@ -1253,7 +1281,7 @@ impl<'ctx> CodeGen<'ctx> {
                                     "ext",
                                 )
                                 .unwrap()
-                                .as_basic_value_enum()),
+                                .as_basic_value_enum()).map(Some),
                             DataType::Boolean => Ok(self
                                 .builder
                                 .build_int_z_extend(
@@ -1262,7 +1290,7 @@ impl<'ctx> CodeGen<'ctx> {
                                     "ext",
                                 )
                                 .unwrap()
-                                .as_basic_value_enum()),
+                                .as_basic_value_enum()).map(Some),
 
                             _ => unimplemented!(),
                         }
@@ -1273,8 +1301,8 @@ impl<'ctx> CodeGen<'ctx> {
                                 .builder
                                 .build_int_compare(
                                     IntPredicate::NE,
-                                    l.into_int_value(),
-                                    r.into_int_value(),
+                                    l.expect("Expected value, found Unit").into_int_value(),
+                                    r.expect("Expected value, found Unit").into_int_value(),
                                     "ne",
                                 )
                                 .unwrap()
@@ -1283,8 +1311,8 @@ impl<'ctx> CodeGen<'ctx> {
                                 .builder
                                 .build_int_compare(
                                     IntPredicate::NE,
-                                    l.into_int_value(),
-                                    r.into_int_value(),
+                                    l.expect("Expected value, found Unit").into_int_value(),
+                                    r.expect("Expected value, found Unit").into_int_value(),
                                     "ne",
                                 )
                                 .unwrap()
@@ -1293,8 +1321,8 @@ impl<'ctx> CodeGen<'ctx> {
                                 .builder
                                 .build_int_compare(
                                     IntPredicate::NE,
-                                    l.into_int_value(),
-                                    r.into_int_value(),
+                                    l.expect("Expected value, found Unit").into_int_value(),
+                                    r.expect("Expected value, found Unit").into_int_value(),
                                     "ne",
                                 )
                                 .unwrap()
@@ -1303,8 +1331,8 @@ impl<'ctx> CodeGen<'ctx> {
                                 .builder
                                 .build_int_compare(
                                     IntPredicate::NE,
-                                    l.into_int_value(),
-                                    r.into_int_value(),
+                                    l.expect("Expected value, found Unit").into_int_value(),
+                                    r.expect("Expected value, found Unit").into_int_value(),
                                     "ne",
                                 )
                                 .unwrap()
@@ -1313,8 +1341,8 @@ impl<'ctx> CodeGen<'ctx> {
                                 .builder
                                 .build_float_compare(
                                     FloatPredicate::OEQ,
-                                    l.into_float_value(),
-                                    r.into_float_value(),
+                                    l.expect("Expected value, found Unit").into_float_value(),
+                                    r.expect("Expected value, found Unit").into_float_value(),
                                     "ne",
                                 )
                                 .unwrap()
@@ -1323,8 +1351,8 @@ impl<'ctx> CodeGen<'ctx> {
                                 .builder
                                 .build_float_compare(
                                     FloatPredicate::OEQ,
-                                    l.into_float_value(),
-                                    r.into_float_value(),
+                                    l.expect("Expected value, found Unit").into_float_value(),
+                                    r.expect("Expected value, found Unit").into_float_value(),
                                     "ne",
                                 )
                                 .unwrap()
@@ -1336,8 +1364,8 @@ impl<'ctx> CodeGen<'ctx> {
                                 .builder
                                 .build_int_compare(
                                     IntPredicate::NE,
-                                    l.into_int_value(),
-                                    r.into_int_value(),
+                                    l.expect("Expected value, found Unit").into_int_value(),
+                                    r.expect("Expected value, found Unit").into_int_value(),
                                     "ne",
                                 )
                                 .unwrap()
@@ -1354,7 +1382,7 @@ impl<'ctx> CodeGen<'ctx> {
                                 );
                                 let call = self
                                     .builder
-                                    .build_call(strcmp_fn, &[l.into(), r.into()], "")
+                                    .build_call(strcmp_fn, &[l.expect("Expected value, found Unit").into(), r.expect("Expected value, found Unit").into()], "")
                                     .unwrap();
 
                                 call.try_as_basic_value()
@@ -1375,7 +1403,7 @@ impl<'ctx> CodeGen<'ctx> {
                                     "ext",
                                 )
                                 .unwrap()
-                                .as_basic_value_enum()),
+                                .as_basic_value_enum()).map(Some),
                             DataType::U64 => Ok(self
                                 .builder
                                 .build_int_z_extend(
@@ -1384,7 +1412,7 @@ impl<'ctx> CodeGen<'ctx> {
                                     "ext",
                                 )
                                 .unwrap()
-                                .as_basic_value_enum()),
+                                .as_basic_value_enum()).map(Some),
                             DataType::I32 => Ok(self
                                 .builder
                                 .build_int_z_extend(
@@ -1393,7 +1421,7 @@ impl<'ctx> CodeGen<'ctx> {
                                     "ext",
                                 )
                                 .unwrap()
-                                .as_basic_value_enum()),
+                                .as_basic_value_enum()).map(Some),
                             DataType::I64 => Ok(self
                                 .builder
                                 .build_int_z_extend(
@@ -1402,7 +1430,7 @@ impl<'ctx> CodeGen<'ctx> {
                                     "ext",
                                 )
                                 .unwrap()
-                                .as_basic_value_enum()),
+                                .as_basic_value_enum()).map(Some),
                             DataType::F32 => Ok(self
                                 .builder
                                 .build_float_ext(
@@ -1411,7 +1439,7 @@ impl<'ctx> CodeGen<'ctx> {
                                     "ext",
                                 )
                                 .unwrap()
-                                .as_basic_value_enum()),
+                                .as_basic_value_enum()).map(Some),
                             DataType::F64 => Ok(self
                                 .builder
                                 .build_float_ext(
@@ -1420,7 +1448,7 @@ impl<'ctx> CodeGen<'ctx> {
                                     "ext",
                                 )
                                 .unwrap()
-                                .as_basic_value_enum()),
+                                .as_basic_value_enum()).map(Some),
                             DataType::Boolean => Ok(self
                                 .builder
                                 .build_int_z_extend(
@@ -1429,7 +1457,7 @@ impl<'ctx> CodeGen<'ctx> {
                                     "ext",
                                 )
                                 .unwrap()
-                                .as_basic_value_enum()),
+                                .as_basic_value_enum()).map(Some),
 
                             _ => unimplemented!(),
                         }
@@ -1474,7 +1502,7 @@ impl<'ctx> CodeGen<'ctx> {
                     .iter()
                     .map(|a| {
                         self.compile_expression(a.expr.clone(), Some(a.ty.clone()))
-                            .map(|v| v.into())
+                            .map(|v| v.unwrap().into())
                     })
                     .collect::<Result<_, _>>()?;
 
@@ -1485,8 +1513,8 @@ impl<'ctx> CodeGen<'ctx> {
 
                 Ok(call
                     .try_as_basic_value()
-                    .unwrap_basic()
-                    .as_basic_value_enum())
+                    .basic()
+                    .map(|value| value.as_basic_value_enum()))
             }
 
             Expr::MethodCall {
@@ -1540,7 +1568,7 @@ impl<'ctx> CodeGen<'ctx> {
                         .iter()
                         .map(|a| {
                             self.compile_expression(a.expr.clone(), Some(a.ty.clone()))
-                                .map(|v| v.into())
+                                .map(|v| v.unwrap().into())
                         })
                         .collect::<Result<_, _>>()?;
 
@@ -1551,8 +1579,9 @@ impl<'ctx> CodeGen<'ctx> {
 
                     Ok(call
                         .try_as_basic_value()
-                        .unwrap_basic()
-                        .as_basic_value_enum())
+                        .basic()
+                        .map(|value| value.as_basic_value_enum()))
+
                 } else {
                     return Err(format!("Trying to call a non function type: {}", name));
                 }
@@ -1569,7 +1598,7 @@ impl<'ctx> CodeGen<'ctx> {
                 let cond_bool = self
                     .builder
                     .build_int_truncate(
-                        condition_val.into_int_value(),
+                        condition_val.unwrap().into_int_value(),
                         self.context.bool_type(),
                         "cond",
                     )
@@ -1586,12 +1615,12 @@ impl<'ctx> CodeGen<'ctx> {
 
                 // Then block
                 self.builder.position_at_end(then_bb);
-                let mut then_val = self.context.i64_type().const_int(0, false);
+                let mut then_val: Option<BasicValueEnum<'ctx>> = None;
 
                 for stmt in if_block {
                     if let Some(val) = self.compile_statement(&stmt, None)? {
                         // Should be safe ig
-                        then_val = val.into_int_value();
+                        then_val = Some(val);
                     }
                 }
 
@@ -1605,12 +1634,12 @@ impl<'ctx> CodeGen<'ctx> {
 
                 // Else block
                 self.builder.position_at_end(else_bb);
-                let mut else_val = then_val.get_type().const_int(0, false);
+                let mut else_val: Option<BasicValueEnum<'ctx>> = None;
 
                 if else_block.is_some() {
                     for stmt in else_block.unwrap() {
                         if let Some(val) = self.compile_statement(&stmt, None)? {
-                            else_val = val.into_int_value();
+                            else_val = Some(val);
                         }
                     }
                 }
@@ -1632,28 +1661,25 @@ impl<'ctx> CodeGen<'ctx> {
                         merge_bb.delete().unwrap();
                     }
                     // Return a dummy value - the actual return happened in the branches
-                    return Ok(self
-                        .context
-                        .i64_type()
-                        .const_int(0, false)
-                        .as_basic_value_enum());
+                    return Ok(None);
+
                 } else {
                     self.builder.position_at_end(merge_bb);
 
-                    let phi_ty = then_val.get_type();
-                    assert_eq!(then_val.get_type(), else_val.get_type());
+                    let phi_ty = then_val.unwrap().get_type();
+                    assert_eq!(then_val.unwrap().get_type(), else_val.unwrap().get_type());
 
                     let phi = self.builder.build_phi(phi_ty, "phi").unwrap();
 
                     if !then_has_terminator {
-                        phi.add_incoming(&[(&then_val, then_end)]);
+                        phi.add_incoming(&[(&then_val.unwrap(), then_end)]);
                     }
 
                     if !else_has_terminator {
-                        phi.add_incoming(&[(&else_val, else_end)]);
+                        phi.add_incoming(&[(&else_val.unwrap(), else_end)]);
                     }
 
-                    return Ok(phi.as_basic_value().into_int_value().as_basic_value_enum());
+                    return Ok(Some(phi.as_basic_value()));
                 }
             }
 
@@ -1679,7 +1705,7 @@ impl<'ctx> CodeGen<'ctx> {
                 let cond_bool = self
                     .builder
                     .build_int_truncate(
-                        cond_value.into_int_value(),
+                        cond_value.unwrap().into_int_value(),
                         self.context.bool_type(),
                         "cond",
                     )
@@ -1711,11 +1737,11 @@ impl<'ctx> CodeGen<'ctx> {
 
                 // End
                 self.builder.position_at_end(end_bb);
-                Ok(self
+                Ok(Some(self
                     .context
                     .i64_type()
                     .const_int(0, false)
-                    .as_basic_value_enum())
+                    .as_basic_value_enum()))
             }
         }
     }
@@ -1825,18 +1851,30 @@ impl<'ctx> CodeGen<'ctx> {
         return_type: &DataType,
         is_alien: bool,
     ) -> Result<FunctionValue<'ctx>, String> {
-        let ret_type = self.llvm_type(return_type)?;
         let param_types: Vec<BasicMetadataTypeEnum> = params
             .iter()
             .map(|(_, t)| self.llvm_type(t).unwrap().into())
             .collect();
+
+
+        // Get the return type
+        // handle unit type separately
+        let ret_type = match return_type {
+            DataType::Unit => self.context.void_type().fn_type(&param_types, false),
+            _ => self.llvm_type(return_type)?.fn_type(&param_types, false),
+        };
+
 
         let mut arguments = Vec::new();
         for argument in params {
             arguments.push(argument.1.clone());
         }
 
-        let fn_type = ret_type.fn_type(&param_types, false);
+        // It was done separately before the fn_type variable and
+        // ret_type variable and Then I changed ret_type variable to handle
+        // DataType::Unit case separately then the type of it changed
+        // which made fn_type and ret_type same. Idk if this is correct
+        let fn_type = ret_type;
         let function = self.module.add_function(name, fn_type, None);
 
         // Set the parameter name for the function arguments
@@ -1901,7 +1939,22 @@ impl<'ctx> CodeGen<'ctx> {
 impl<'ctx> CodeGen<'ctx> {
     #[inline]
     fn get_basic_type(&self, datatype: DataType) -> BasicTypeEnum<'ctx> {
-        todo!();
+        match datatype {
+            DataType::I32 => self.context.i32_type().into(),
+            DataType::I64 => self.context.i64_type().into(),
+            DataType::U32 => self.context.i32_type().into(),
+            DataType::U64 => self.context.i64_type().into(),
+            DataType::F32 => self.context.f32_type().into(),
+            DataType::F64 => self.context.f64_type().into(),
+            DataType::Boolean => self.context.bool_type().into(),
+            DataType::Str | DataType::Pointer(_) => {
+                self.context.ptr_type(AddressSpace::default()).into()
+            }
+            DataType::Unit => {
+                panic!("Unit is not a basic LLVM type; use void_type()")
+            }
+            _ => unimplemented!("Unsupported type: {}", datatype.to_str()),
+        }
     }
 
     fn get_fn_type(
