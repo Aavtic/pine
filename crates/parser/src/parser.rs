@@ -2,6 +2,7 @@ use ast::DataType;
 //use ast::ast;
 use config::{constants, stdlib};
 use lexer::lexer::{Object, Token, TokenType};
+use package_info::PackageInfo;
 use std::collections::HashSet;
 
 use std::fmt;
@@ -86,6 +87,8 @@ impl Parser {
         module_name: &str,
         namespace: Vec<String>,
         is_main: bool,
+
+        user_module: &mut PackageInfo,
     ) -> Result<(), ParseError> {
         let mut statements = Vec::new();
         while !self.is_end() {
@@ -125,11 +128,12 @@ impl Parser {
         for import in imports {
             let space = import.import_namespace.clone();
             // Get all the files in namespace
-            let files = self.resolve_namespace(&space)?;
+            let files = self.resolve_namespace(&space, user_module)?;
             for file in files {
-                self.parse_file(file, space.clone())?;
+                self.parse_file(file, space.clone(), user_module)?;
             }
         }
+
 
         Ok(())
     }
@@ -324,7 +328,7 @@ impl Parser {
         )?;
 
         // Now Check if Function return type is defined
-        let mut return_type = DataType::Unknown;
+        let mut return_type = DataType::Unit;
 
         if self.check(TokenType::RightArrow) {
             self.advance();
@@ -1065,19 +1069,38 @@ impl Parser {
         ))
     }
 
-    fn resolve_namespace(&mut self, namespaces: &Vec<String>) -> Result<Vec<PathBuf>, ParseError> {
+    fn resolve_namespace(&mut self, namespaces: &Vec<String>, user_package_info: &mut PackageInfo) -> Result<Vec<PathBuf>, ParseError> {
         // todo add current dir/user defined namespaces
         // check stdlib
+
         let mut namespace_root = stdlib::stdlib_path();
         for namespace in namespaces {
             namespace_root.push(namespace);
         }
 
+        // Check if the import is a standard library module
         if namespace_root.exists() {
             Ok(utils::get_all_files_in_dir_as_path(
                 namespace_root.as_os_str().to_str().unwrap(),
             ))
+                // Check if the import is a user defined module import
+        } else if namespaces.first().unwrap() == &user_package_info.package_name {
+            // It must be a user defined module import
+
+            let module_fetch = user_package_info.get_module(namespaces.clone());
+
+            if module_fetch.is_none() {  
+                return Err(ParseError::ParseError(
+                    format!("Could not find module: {:?}", namespaces.join("/")),
+                    69,
+                    69,
+                ));
+            }
+
+            return Ok(module_fetch.unwrap().module_source_files);
+
         } else {
+
             Err(ParseError::ParseError(
                 format!("Could not find module: {:?}", namespace_root),
                 69,
@@ -1086,7 +1109,7 @@ impl Parser {
         }
     }
 
-    fn parse_file(&mut self, file: PathBuf, namespace: Vec<String>) -> Result<(), ParseError> {
+    fn parse_file(&mut self, file: PathBuf, namespace: Vec<String>, user_module: &mut PackageInfo) -> Result<(), ParseError> {
         if self.visited_files.contains(&file) {
             return Ok(());
         }
@@ -1095,7 +1118,7 @@ impl Parser {
         let source = handle_reading_file(&file);
         let tokens = lexer::lexer::lex(&source);
         self.reset(tokens);
-        self.parse(&file.to_str().unwrap(), namespace, false)?;
+        self.parse(&file.to_str().unwrap(), namespace, false, user_module)?;
 
         Ok(())
     }
