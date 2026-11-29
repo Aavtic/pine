@@ -48,7 +48,7 @@ impl DataType {
             "f64" => DataType::F64,
             "str" => DataType::Str,
             "bool" => DataType::Boolean,
-            _     => {println!("[INFO]: Creating unknown type");
+            _     => {println!("[INFO]: Creating unknown type: {}", lexeme);
                 DataType::Unknown
             },
         }
