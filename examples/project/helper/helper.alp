@@ -1,0 +1,13 @@
+use io
+
+fn print_hello_world() {
+    io.println("Hello World!");
+}
+
+fn get_hello_world(get_hello: bool) -> str {
+    if get_hello {
+        return "Hello World!"
+    } else {
+        return "Hello There!"
+    }
+}

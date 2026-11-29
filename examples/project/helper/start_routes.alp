@@ -1,0 +1,15 @@
+use io
+
+fn start_routes(method: str, endpoint: str) -> bool {
+    if method == "GET" {
+        io.print(method)
+        io.print(" is hosted in: ")
+        io.println(endpoint)
+        return true
+    } else {
+        io.print(method)
+        io.println(" Not supported")
+        return false
+    }
+}
+

@@ -1,0 +1,17 @@
+use io
+
+fn factorial(n: i32) -> i32 {
+    if n < 2 {
+        return n
+    }
+    return n * factorial(n - 1)
+}
+
+fn main() {
+    let n = 5 + "sdf"
+
+    let f = factorial(n)
+
+    io.println("The factorial of 5 is")
+    io.printd(f)
+}
