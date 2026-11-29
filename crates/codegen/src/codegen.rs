@@ -43,9 +43,9 @@ impl<'ctx> CodeGenModules<'ctx> {
         self.modules.insert(name.to_string(), codegen);
     }
 
-    fn get_module(&self, name: &str) -> Option<&CodeGen<'ctx>> {
-        return self.modules.get(name.into());
-    }
+    //fn get_module(&self, name: &str) -> Option<&CodeGen<'ctx>> {
+    //    return self.modules.get(name.into());
+    //}
 }
 
 impl<'ctx> CodeGenModules<'ctx> {
@@ -240,14 +240,20 @@ impl<'ctx> CodeGen<'ctx> {
             }
         }
 
+        //println!("functions: {:#?}", self.functions);
+        //
         //let main_fn = self.functions.get("main").unwrap();
         //let verified = main_fn.value.verify(false);
-        ////if main_fn.datatype == DataType::Void && !verified {
-        //self.builder
-        //    .position_at_end(main_fn.value.get_last_basic_block().unwrap());
-        //self.builder
-        //    .build_return(Some(&self.context.i32_type().const_int(0, false)))
-        //    .unwrap();
+        //println!("main function datatype: {:?} is_verified: {}", main_fn.datatype, verified);
+        //if main_fn.datatype == DataType::I32 && verified {
+        //    self.builder
+        //        .position_at_end(main_fn.value.get_last_basic_block().unwrap());
+        //
+        //    if main_fn.value.get_last_basic_block().unwrap().get_terminator().is_none() {
+        //        self.builder
+        //            .build_return(Some(&self.context.i32_type().const_int(0, false)))
+        //            .unwrap();
+        //    }
         //}
 
         return Ok(&self.module);
@@ -268,6 +274,10 @@ impl<'ctx> CodeGen<'ctx> {
                 //let function = self
                 //    .functions
                 //    .get(&fn_name.lexeme)
+                let is_main_function = self.heirarchial_fn_name(
+                            &self.namespace,
+                            &fn_name.lexeme,
+                    ).eq("main");
                 let function = self
                     .get_function(&self.heirarchial_fn_name(
                             &self.namespace,
