@@ -26,7 +26,7 @@ impl Analyzer {
             imports: Imports::new(),
             exports: TypeEnv::new(),
 
-            module_name: "Unkonwn".into(),
+            module_name: "Unknown".into(),
             package_name: "Unknown".into(),
         };
     }
@@ -263,8 +263,9 @@ impl Analyzer {
                 for body_stmt in fndef.body.iter_mut() {
                     body_type = self.typecheck_statement(body_stmt, &mut local_env)?;
                 }
-
+                //
                 // Verify return type matches (if not Unknown)
+                //
                 if fndef.ret_type != DataType::Unknown && body_type != DataType::Void {
                     let _ = fndef.ret_type.unify(&body_type)
                         .map_err(|err| {
@@ -276,6 +277,16 @@ impl Analyzer {
                             .add_package_name(&self.package_name)
                             .clone()
                     });
+                }
+
+                // check if function return type and last body type matches (exception for main)
+                if fndef.ret_type != body_type  && fndef.ret_type != DataType::Unit {
+                    return Err(format!("Function {} expects return value {} but implicitely returning {}", fndef.fn_name.lexeme, fndef.ret_type.to_str(), body_type.to_str()).create_error()
+                            .add_line(69)
+                            .add_column(69)
+                            .add_file_name(&self.module_name)
+                            .add_package_name(&self.package_name)
+                            .clone());
                 }
 
                 // Look into this
@@ -683,7 +694,7 @@ impl Analyzer {
                                 .add_column(69)
                                 .add_file_name(&self.module_name)
                                 .add_package_name(&self.package_name)
-                                .clone();
+                                .clone()
                         });
                     }
 
