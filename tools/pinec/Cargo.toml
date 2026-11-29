@@ -10,4 +10,6 @@ parser = { path = "../../crates/parser" }
 analyzer= { path = "../../crates/analyzer" }
 codegen = { path = "../../crates/codegen" }
 linker = { path = "../../crates/linker" }
+package_info = { path = "../../crates/package_info" }
 utils = { path = "../../crates/utils" }
+
