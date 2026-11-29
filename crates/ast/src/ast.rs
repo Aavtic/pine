@@ -1,4 +1,5 @@
 use lexer::lexer::{TokenType, Token};
+use package_info::{PackageInfo, PackageInfoState};
 use std::convert::From;
 use std::collections::HashMap;
 use crate::DataType;
@@ -43,6 +44,9 @@ pub struct Namespace {
     name: String,
     modules: Vec<Module>,
     namespaces: HashMap<String, Namespace>,
+
+    // the information about the package (stored in the pine.toml)
+    package_info: PackageInfoState,
 }
 
 impl Namespace {
@@ -51,6 +55,8 @@ impl Namespace {
             name: name.into(),
             modules: Vec::new(),
             namespaces: HashMap::new(),
+
+            package_info: PackageInfoState::NotLoaded,
         }
     }
 
