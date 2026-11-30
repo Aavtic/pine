@@ -117,7 +117,6 @@ fn build_ast(source_path: PathBuf) {
     let parent = PathBuf::from(source_path.parent().expect("Unable to find parent for source file"));
 
 
-
     //
     // Run the configuration and module picker
     //
@@ -302,10 +301,11 @@ fn print_tokens(file: PathBuf) {
 fn compile_program(file: PathBuf) {
     let source = handle_reading_file(&file);
     let tokens = lex(source.as_str());
-    let parent = PathBuf::from(
-        file.parent()
-            .expect("Unable to find parent for source file"),
-    );
+    //let parent = PathBuf::from(
+    //    file.parent()
+    //        .expect("Unable to find parent for source file"),
+    //);
+    let parent = std::env::current_dir().unwrap();
 
     //
     // Run the configuration and module picker
