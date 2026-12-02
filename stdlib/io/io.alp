@@ -25,6 +25,6 @@ fn printf(f: f32) -> i32 {
     pine_println_float(f)
 }
 
-fn input(s: str) -> str{
+fn input(s: str) -> str {
     pine_read_line_stdin(s)
 }
