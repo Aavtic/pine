@@ -270,6 +270,7 @@ impl Module {
     }
 }
 
+#[derive(Debug)]
 pub struct Link {
     // source module name
     // the last element represents module name and the rest are part of namespace

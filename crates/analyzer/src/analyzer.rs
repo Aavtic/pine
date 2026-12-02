@@ -3,6 +3,8 @@ use ast::types::DataType;
 use ast::{BinaryOp, Expr, Imports, Literal, Namespace, TypeEnv, UnaryOp};
 use errors::errors::{ErrorMsg, ErrorCreation, IntoError};
 
+use std::collections::HashMap;
+
 pub const INBUILT_FUNCTIONS: [&str; 2] = ["print", "println"];
 
 enum NamespaceType {
@@ -61,12 +63,32 @@ impl Analyzer {
         self.package_name = ast::namespace_to_string(_namespace_vec);
         let modules = space.get_all_modules_mut();
 
+        //
+        // use modules.export here to pass
+        // this exports of each module in a namespace to the module which
+        // is being analyzed so it will 
+        // have information of the functions in the same module!
+        //
+
+        let all_namespace_exports: HashMap<_, _> = HashMap::from_iter(modules.into_iter().map(|module| (module.name.clone(), module.exports.clone())).collect::<Vec<_>>());
+
         for module in modules.iter_mut() {
+
+            // get the exports of all items in the namespace
+            // to inject to the module to have visibility
+
+            // This is the worst way to do this
+            // TODO: find a better way
+            // get it working first then make it better uwu!
+            let injected_namespace_exports: Vec<TypeEnv> = 
+                all_namespace_exports.clone().into_iter().filter(|pair| (pair).0 != module.name).map(|pair| pair.1).collect();
+
             self.module_name = module.name.clone();
             self.analyze(
                 &mut module.ast,
                 module.imports.clone(),
                 AnalysisMode::Semantic,
+                injected_namespace_exports,
             )?;
             self.reset();
         }
@@ -172,13 +194,24 @@ impl Analyzer {
     }
 
     fn analyze_exports(&mut self, modu: &mut ast::Module) -> Result<(), ErrorMsg> {
-        self.analyze(&mut modu.ast, Imports::new(), AnalysisMode::Exports)?;
+        self.analyze(&mut modu.ast, Imports::new(), AnalysisMode::Exports, Vec::new())?;
         let exports = self.get_exports();
         modu.add_exports(exports);
         self.reset();
 
         Ok(())
     }
+
+    //fn populate_modules_in_same_namespace(&mut self, namespace: &mut Namespace) -> Result<(), ErrorMsg> {
+    //    for module in namespace.get_all_modules_mut() {
+    //        self.analyze_exports(module)?;
+    //    }
+    //
+    //    for (_, space) in namespace.get_all_namespaces_mut() {
+    //        self.populate_exports(space)?;
+    //    }
+    //    Ok(())
+    //}
 }
 
 #[derive(PartialEq)]
@@ -193,6 +226,10 @@ impl Analyzer {
         ast: &mut Vec<Statement>,
         imports: Imports,
         mode: AnalysisMode,
+
+        injected_env: Vec<TypeEnv>, // These are variables / functions which are visible to the
+                                    // current module (can be from the same namespace, different
+                                    // files)
     ) -> Result<(), ErrorMsg> {
         let mut env = TypeEnv::new();
         self.imports = imports;
@@ -213,6 +250,9 @@ impl Analyzer {
                 env.insert(name, func_type);
             }
         }
+
+        // Inject the namespace and other visible values
+        env.extend(injected_env.into_iter().flatten());
 
         if mode == AnalysisMode::Exports {
             self.exports = env.clone();

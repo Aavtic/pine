@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use crate::{function::Function, variable::Variable};
 
 use analyzer::analyzer::INBUILT_FUNCTIONS;
+use ast::TypeEnv;
 
 pub const INBUILT_FUNCTIONS_TO_ABI: [&str; 2] = ["pine_print", "pine_println"];
 
@@ -73,12 +74,25 @@ impl<'ctx> CodeGenModules<'ctx> {
         namespace_path: &mut NamespaceType,
         modules: &mut Vec<(String, Module<'ctx>)>,
     ) -> Result<(), String> {
+        // collect all exports of each module in the namespace
+
+        let namespace_modules_export = namespace.get_all_modules().into_iter()
+            .map(|module| (module.name, module.ast)).collect::<Vec<_>>();
+
         // compile the root modules
         for module in namespace.get_all_modules() {
             let mut codegen = CodeGen::new(&ctx, &get_module_name_from_file(&module.name), namespace_path);
             let ast = module.ast;
             let imports = module.imports;
-            let module_ref = codegen.compile(&ast, imports)?;
+            // Inject the exports of all modules other than current
+            // module in this namespace to this module
+
+            let exports_to_inject = namespace_modules_export.clone()
+                .into_iter()
+                .filter(|module_export| module_export.0 != module.name)
+                .map(|module_export| module_export.1).collect::<Vec<_>>();
+
+            let module_ref = codegen.compile(&ast, imports, exports_to_inject)?;
             if module_ref.verify().is_err() {
                 module_ref.print_to_stderr();
                 panic!("Invalid LLVM IR");
@@ -167,6 +181,8 @@ impl<'ctx> CodeGen<'ctx> {
         &mut self,
         statements: &Vec<Statement>,
         imports: Imports,
+
+        namespace_ast: Vec<Vec<Statement>>
     ) -> Result<&Module<'ctx>, String> {
         // Populate all the imports
         // To Only declare them, on demand
@@ -175,42 +191,24 @@ impl<'ctx> CodeGen<'ctx> {
         // Phase 1 delcare all functions
         for statement in statements {
             if let Statement::FunctionDefinition(fndef) = statement {
-                let fn_name = &fndef.fn_name.lexeme;
-                let mut input: Vec<(String, DataType)> = Vec::new();
-                let ret_type = fndef.ret_type.clone();
-
-                for arg in &fndef.fn_arguments {
-                    input.push((arg.0.clone(), arg.1.clone()))
-                }
-
-                self.declare_function(
-                    &self.heirarchial_fn_name(&self.namespace, fn_name),
-                    input.as_slice(),
-                    &ret_type,
-                    false,
-                )
-                .unwrap();
+                self.declare_function(fndef.clone());
             }
         }
 
         // Phase 2 declare all alien functions
         for statement in statements {
             if let Statement::AlienDefinition(aliendef) = statement {
-                let fn_name = &aliendef.fn_name;
-                let mut input: Vec<(String, DataType)> = Vec::new();
-                let ret_type = aliendef.ret_type.clone();
+                self.declare_alien_function(aliendef.clone());
+            }
+        }
 
-                for arg in &aliendef.fn_arguments {
-                    input.push((arg.0.clone(), arg.1.clone()))
+        // Phase 3 Inject all the functions / variables from the neighbouring modules
+
+        for ast in namespace_ast {
+            for statement in ast {
+                if let Statement::FunctionDefinition(fndef) = statement {
+                    self.declare_function(fndef);
                 }
-
-                self.declare_function(
-                    &fn_name,
-                    input.as_slice(),
-                    &ret_type,
-                    true,
-                )
-                .unwrap();
             }
         }
 
@@ -1552,7 +1550,7 @@ impl<'ctx> CodeGen<'ctx> {
                             .unwrap()
                             .value
                         } else {
-                            self.declare_function(
+                            self.declare_function_llvm(
                                 &self.heirarchial_fn_name(
                                     &module_namespace.get_namespace(),
                                     &name,
@@ -1844,7 +1842,43 @@ impl<'ctx> CodeGen<'ctx> {
 }
 
 impl<'ctx> CodeGen<'ctx> {
-    fn declare_function(
+    fn declare_alien_function(&mut self, aliendef: ast::AlienDefinition) {
+        let fn_name = &aliendef.fn_name;
+        let mut input: Vec<(String, DataType)> = Vec::new();
+        let ret_type = aliendef.ret_type.clone();
+
+        for arg in &aliendef.fn_arguments {
+            input.push((arg.0.clone(), arg.1.clone()))
+        }
+
+        self.declare_function_llvm(
+            &fn_name,
+            input.as_slice(),
+            &ret_type,
+            true,
+        )
+        .unwrap();
+    }
+
+    fn declare_function(&mut self, fndef: ast::FunctionDefinition) {
+        let fn_name = &fndef.fn_name.lexeme;
+        let mut input: Vec<(String, DataType)> = Vec::new();
+        let ret_type = fndef.ret_type.clone();
+
+        for arg in &fndef.fn_arguments {
+            input.push((arg.0.clone(), arg.1.clone()))
+        }
+
+        self.declare_function_llvm(
+            &self.heirarchial_fn_name(&self.namespace, fn_name),
+            input.as_slice(),
+            &ret_type,
+            false,
+        )
+        .unwrap();
+    }
+
+    fn declare_function_llvm(
         &mut self,
         name: &str,
         params: &[(String, DataType)],
