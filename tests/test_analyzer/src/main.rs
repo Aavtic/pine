@@ -6,6 +6,8 @@ use clap::{Args, Subcommand};
 use analyzer::analyzer::Analyzer;
 use lexer::lexer::{Token, lex};
 use parser::parser::Parser;
+
+use package_info::PackageInfo;
 //use codegen::codegen::{CodeGen, CodeGenModules};
 //use linker::linker;
 //
@@ -77,46 +79,57 @@ fn main() {
     }
 }
 
-fn _print_ast_to_dot(source_path: PathBuf, out_file: PathBuf) {
-    let source = handle_reading_file(&source_path);
-    let tokens = lex(source.as_str());
-    let parent = PathBuf::from(
-        source_path
-            .parent()
-            .expect("Unable to find parent for source file"),
-    );
-    let mut parser = Parser::new(tokens, parent);
-
-    parser
-        .parse("main", vec!["root".into()], false)
-        .unwrap_or_else(|err| panic!("Couldn't parse the program due to: \n{}", err));
-    //let mut ast = parser.get_compilation_unit().get_module("main").unwrap().ast.clone();
-
-    unimplemented!();
-
-    //match ast {
-    //    Ok(ast) => {
-    //        parser.dump_ast(ast, out_file);
-    //    }
-    //    Err(err) => {
-    //        eprintln!("{}", err);
-    //    }
-    //}
-}
+//fn _print_ast_to_dot(source_path: PathBuf, out_file: PathBuf) {
+//    let source = handle_reading_file(&source_path);
+//    let tokens = lex(source.as_str());
+//    let parent = PathBuf::from(
+//        source_path
+//            .parent()
+//            .expect("Unable to find parent for source file"),
+//    );
+//    let mut parser = Parser::new(tokens, parent);
+//
+//    parser
+//        .parse("main", vec!["root".into()], false)
+//        .unwrap_or_else(|err| panic!("Couldn't parse the program due to: \n{}", err));
+//    //let mut ast = parser.get_compilation_unit().get_module("main").unwrap().ast.clone();
+//
+//    unimplemented!();
+//
+//    //match ast {
+//    //    Ok(ast) => {
+//    //        parser.dump_ast(ast, out_file);
+//    //    }
+//    //    Err(err) => {
+//    //        eprintln!("{}", err);
+//    //    }
+//    //}
+//}
 
 fn build_ast(source_path: PathBuf) {
     let source = handle_reading_file(&source_path);
     let tokens = lex(source.as_str());
-    let parent = PathBuf::from(
-        source_path
-            .parent()
-            .expect("Unable to find parent for source file"),
-    );
+    //let parent = PathBuf::from(source_path.parent().expect("Unable to find parent for source file"));
+    let parent = std::env::current_dir().unwrap();
+
+    //
+    // Run the configuration and module picker
+    //
+    let mut package_info = PackageInfo::load(parent.clone(), source_path.clone()).unwrap();
+    //
+    //
+    //
+
     let mut parser = Parser::new(tokens, parent);
 
+    let namespace = vec!["main".into()];
     parser
-        .parse("main", vec!["main".into()], true)
-        .unwrap_or_else(|err| panic!("Couldn't parse the program due to: \n{}", err));
+        .parse("main", namespace.clone(), true, &mut package_info)
+        .unwrap_or_else(|err| {
+            eprintln!("Couldn't parse the program due to: \n{}", err);
+            return;
+        });
+
     let ast = parser.get_compilation_unit();
 
     println!("{:#?}", ast);
@@ -125,14 +138,28 @@ fn build_ast(source_path: PathBuf) {
 fn build_analyze(file: PathBuf) {
     let source = handle_reading_file(&file);
     let tokens = lex(source.as_str());
-    let parent = PathBuf::from(
-        file.parent()
-            .expect("Unable to find parent for source file"),
-    );
+    //let parent = PathBuf::from(
+    //    file.parent()
+    //        .expect("Unable to find parent for source file"),
+    //);
+    
+    let parent = std::env::current_dir().unwrap();
+
+
+    //
+    // Run the configuration and module picker
+    //
+    let mut package_info = PackageInfo::load(parent.clone(), file.clone()).unwrap();
+    //
+    //
+    //
+
     let mut parser = Parser::new(tokens, parent);
+
+
     let namespace = vec!["main".into()];
     parser
-        .parse("main", namespace.clone(), true)
+        .parse("main", namespace.clone(), true, &mut package_info)
         .unwrap_or_else(|err| panic!("Couldn't parse the program due to: \n{}", err));
 
     //let mut ast = parser.get_compilation_unit().get_module("main").unwrap().ast.clone();

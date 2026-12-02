@@ -11,3 +11,4 @@ analyzer= { path = "../../crates/analyzer" }
 codegen = { path = "../../crates/codegen" }
 linker = { path = "../../crates/linker" }
 utils = { path = "../../crates/utils" }
+package_info = { path = "../../crates/package_info" }

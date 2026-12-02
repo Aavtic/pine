@@ -11,6 +11,11 @@ use linker::linker;
 //
 use utils::handle_reading_file;
 
+use package_info::PackageInfo;
+
+
+const PROJECT_ROOT: &str = "main";
+
 /// Pine Compiler
 #[derive(ClapParser, Debug)]
 #[clap(version)]
@@ -77,46 +82,57 @@ fn main() {
     }
 }
 
-fn _print_ast_to_dot(source_path: PathBuf, out_file: PathBuf) {
-    let source = handle_reading_file(&source_path);
-    let tokens = lex(source.as_str());
-    let parent = PathBuf::from(
-        source_path
-            .parent()
-            .expect("Unable to find parent for source file"),
-    );
-    let mut parser = Parser::new(tokens, parent);
-
-    parser
-        .parse("main", vec!["root".into()], false)
-        .unwrap_or_else(|err| panic!("Couldn't parse the program due to: \n{}", err));
-    //let mut ast = parser.get_compilation_unit().get_module("main").unwrap().ast.clone();
-
-    unimplemented!();
-
-    //match ast {
-    //    Ok(ast) => {
-    //        parser.dump_ast(ast, out_file);
-    //    }
-    //    Err(err) => {
-    //        eprintln!("{}", err);
-    //    }
-    //}
-}
+//fn _print_ast_to_dot(source_path: PathBuf, out_file: PathBuf) {
+//    let source = handle_reading_file(&source_path);
+//    let tokens = lex(source.as_str());
+//    let parent = PathBuf::from(
+//        source_path
+//            .parent()
+//            .expect("Unable to find parent for source file"),
+//    );
+//    let mut parser = Parser::new(tokens, parent);
+//
+//    parser
+//        .parse("main", vec!["root".into()], false, )
+//        .unwrap_or_else(|err| panic!("Couldn't parse the program due to: \n{}", err));
+//    //let mut ast = parser.get_compilation_unit().get_module("main").unwrap().ast.clone();
+//
+//    unimplemented!();
+//
+//    //match ast {
+//    //    Ok(ast) => {
+//    //        parser.dump_ast(ast, out_file);
+//    //    }
+//    //    Err(err) => {
+//    //        eprintln!("{}", err);
+//    //    }
+//    //}
+//}
 
 fn build_ast(source_path: PathBuf) {
     let source = handle_reading_file(&source_path);
     let tokens = lex(source.as_str());
-    let parent = PathBuf::from(
-        source_path
-            .parent()
-            .expect("Unable to find parent for source file"),
-    );
+    //let parent = PathBuf::from(source_path.parent().expect("Unable to find parent for source file"));
+    let parent = std::env::current_dir().unwrap();
+
+    //
+    // Run the configuration and module picker
+    //
+    let mut package_info = PackageInfo::load(parent.clone(), source_path.clone()).unwrap();
+    //
+    //
+    //
+
     let mut parser = Parser::new(tokens, parent);
 
+    let namespace = vec!["main".into()];
     parser
-        .parse("main", vec!["main".into()], true)
-        .unwrap_or_else(|err| panic!("Couldn't parse the program due to: \n{}", err));
+        .parse(PROJECT_ROOT, namespace.clone(), true, &mut package_info)
+        .unwrap_or_else(|err| {
+            eprintln!("Couldn't parse the program due to: \n{}", err);
+            return;
+        });
+
     let ast = parser.get_compilation_unit();
 
     println!("{:#?}", ast);
@@ -125,14 +141,28 @@ fn build_ast(source_path: PathBuf) {
 fn build_analyze(file: PathBuf) {
     let source = handle_reading_file(&file);
     let tokens = lex(source.as_str());
-    let parent = PathBuf::from(
-        file.parent()
-            .expect("Unable to find parent for source file"),
-    );
+    //let parent = PathBuf::from(
+    //    file.parent()
+    //        .expect("Unable to find parent for source file"),
+    //);
+    
+    let parent = std::env::current_dir().unwrap();
+
+
+    //
+    // Run the configuration and module picker
+    //
+    let mut package_info = PackageInfo::load(parent.clone(), file.clone()).unwrap();
+    //
+    //
+    //
+
     let mut parser = Parser::new(tokens, parent);
-    let namespace = vec!["main".into()];
+
+
+    let namespace = vec![PROJECT_ROOT.into()];
     parser
-        .parse("main", namespace.clone(), true)
+        .parse(PROJECT_ROOT, namespace.clone(), true, &mut package_info)
         .unwrap_or_else(|err| panic!("Couldn't parse the program due to: \n{}", err));
 
     //let mut ast = parser.get_compilation_unit().get_module("main").unwrap().ast.clone();
@@ -150,15 +180,31 @@ fn build_analyze(file: PathBuf) {
 fn build_llvm_ir(file: PathBuf) {
     let source = handle_reading_file(&file);
     let tokens = lex(source.as_str());
-    let parent = PathBuf::from(
-        file.parent()
-            .expect("Unable to find parent for source file"),
-    );
+    //let parent = PathBuf::from(
+    //    file.parent()
+    //        .expect("Unable to find parent for source file"),
+    //);
+
+    let parent = std::env::current_dir().unwrap();
+
+
+    //
+    // Run the configuration and module picker
+    //
+    let mut package_info = PackageInfo::load(parent.clone(), file.clone()).unwrap();
+    //
+    //
+    //
+
+
     let mut parser = Parser::new(tokens, parent);
     let namespace = vec!["main".into()];
     parser
-        .parse("main", namespace.clone(), true)
-        .unwrap_or_else(|err| panic!("Couldn't parse the program due to: \n{}", err));
+        .parse(PROJECT_ROOT, namespace.clone(), true, &mut package_info)
+        .unwrap_or_else(|err| {
+            eprintln!("Couldn't parse the program due to: \n{}", err);
+            return;
+        });
 
     //let mut ast = parser.get_compilation_unit().get_module("main").unwrap().ast.clone();
     let mut compilation_unit = parser.get_compilation_unit().clone();
@@ -168,14 +214,6 @@ fn build_llvm_ir(file: PathBuf) {
         eprintln!("Type Check failed due to:\n{}", err);
         return;
     }
-
-    let file_name = file.to_str().unwrap();
-    let module_name = file_name
-        .split(".")
-        .next()
-        .map(|n| n.to_string())
-        .unwrap_or(file_name.replace(".alp", ""));
-
 
     let ctx = CodeGen::create_context();
     let mut codegen_mod = CodeGenModules::new();
@@ -199,15 +237,32 @@ fn build_llvm_ir(file: PathBuf) {
 fn build_object(file: PathBuf) {
     let source = handle_reading_file(&file);
     let tokens = lex(source.as_str());
-    let parent = PathBuf::from(
-        file.parent()
-            .expect("Unable to find parent for source file"),
-    );
+    //let parent = PathBuf::from(
+    //    file.parent()
+    //    .expect("Unable to find parent for source file"),
+    //);
+
+    let parent = std::env::current_dir().unwrap();
+
+    //
+    // Run the configuration and module picker
+    //
+    let mut package_info = PackageInfo::load(parent.clone(), file.clone()).unwrap();
+    //
+    //
+    //
+
     let mut parser = Parser::new(tokens, parent);
+
+
+
     let namespace = vec!["main".into()];
     parser
-        .parse("main", namespace.clone(), true)
-        .unwrap_or_else(|err| panic!("Couldn't parse the program due to: \n{}", err));
+        .parse(PROJECT_ROOT, namespace.clone(), true, &mut package_info)
+        .unwrap_or_else(|err| {
+            eprintln!("Couldn't parse the program due to: \n{}", err);
+            return;
+        });
 
     //let mut ast = parser.get_compilation_unit().get_module("main").unwrap().ast.clone();
     let mut compilation_unit = parser.get_compilation_unit().clone();
@@ -225,6 +280,7 @@ fn build_object(file: PathBuf) {
         .map(|n| n.to_string())
         .unwrap_or(file_name.replace(".alp", ""));
 
+
     let ctx = CodeGen::create_context();
     let mut codegen_mod = CodeGenModules::new();
     let modules =  codegen_mod.compile(&ctx, compilation_unit.clone(), false)
@@ -237,15 +293,6 @@ fn build_object(file: PathBuf) {
         linker::ObjectCompiler::compile_module(&module, &name, file.parent().unwrap());
     }
     linker::ObjectLinker::compile_runtime(&module_name);
-
-    // Don't verify object because they may not be complete
-    //if module_ref.verify().is_err() {
-    //    module_ref.print_to_stderr();
-    //    panic!("Invalid LLVM IR");
-    //}
-
-    //linker::ObjectCompiler::compile_module(&module_ref, &module_name);
-    //linker::ObjectLinker::link(&module_name, &module_name).unwrap();
 }
 
 fn print_tokens(file: PathBuf) {
@@ -255,15 +302,24 @@ fn print_tokens(file: PathBuf) {
 fn compile_program(file: PathBuf) {
     let source = handle_reading_file(&file);
     let tokens = lex(source.as_str());
-    let parent = PathBuf::from(
-        file.parent()
-            .expect("Unable to find parent for source file"),
-    );
+    let parent = std::env::current_dir().unwrap();
+
+    //
+    // Run the configuration and module picker
+    //
+    let mut package_info = PackageInfo::load(parent.clone(), file.clone()).unwrap();
+    //
+    //
+    //
+
     let mut parser = Parser::new(tokens, parent);
     let namespace = vec!["main".into()];
     parser
-        .parse("main", namespace.clone(), true)
-        .unwrap_or_else(|err| panic!("Couldn't parse the program due to: \n{}", err));
+        .parse(PROJECT_ROOT, namespace.clone(), true, &mut package_info)
+        .unwrap_or_else(|err| {
+            eprintln!("Couldn't parse the program due to: \n{}", err);
+            return;
+        });
 
     //let mut ast = parser.get_compilation_unit().get_module("main").unwrap().ast.clone();
     let mut compilation_unit = parser.get_compilation_unit().clone();

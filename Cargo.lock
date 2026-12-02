@@ -294,6 +294,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "lexer",
+ "package_info",
  "parser",
  "utils",
 ]
@@ -422,6 +423,7 @@ dependencies = [
  "analyzer",
  "clap",
  "lexer",
+ "package_info",
  "parser",
  "utils",
 ]
@@ -435,6 +437,7 @@ dependencies = [
  "codegen",
  "lexer",
  "linker",
+ "package_info",
  "parser",
  "utils",
 ]
