@@ -320,7 +320,7 @@ impl Analyzer {
                 }
 
                 // check if function return type and last body type matches (exception for main)
-                if fndef.ret_type != body_type  && fndef.ret_type != DataType::Unit {
+                if fndef.ret_type != body_type  && fndef.ret_type != DataType::Unit && body_type != DataType::Unit {
                     return Err(format!("Function {} expects return value {} but implicitely returning {}", fndef.fn_name.lexeme, fndef.ret_type.to_str(), body_type.to_str()).create_error()
                             .add_line(69)
                             .add_column(69)
