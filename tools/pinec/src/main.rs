@@ -93,7 +93,9 @@ fn main() {
 fn _print_ast_to_dot(source_path: PathBuf, out_file: PathBuf) {
     let source = handle_reading_file(&source_path);
     let tokens = lex(source.as_str());
-    let parent = PathBuf::from(source_path.parent().expect("Unable to find parent for source file"));
+    //let parent = PathBuf::from(source_path.parent().expect("Unable to find parent for source file"));
+
+    let parent = std::env::current_dir().unwrap();
     let mut parser = Parser::new(tokens, parent);
 
     //parser.parse("main").unwrap_or_else(|err| panic!("Couldn't parse the program due to: \n{}", err));
@@ -114,13 +116,13 @@ fn _print_ast_to_dot(source_path: PathBuf, out_file: PathBuf) {
 fn build_ast(source_path: PathBuf) {
     let source = handle_reading_file(&source_path);
     let tokens = lex(source.as_str());
-    let parent = PathBuf::from(source_path.parent().expect("Unable to find parent for source file"));
-
+    //let parent = PathBuf::from(source_path.parent().expect("Unable to find parent for source file"));
+    let parent = std::env::current_dir().unwrap();
 
     //
     // Run the configuration and module picker
     //
-    let mut package_info = PackageInfo::load(parent.clone()).unwrap();
+    let mut package_info = PackageInfo::load(parent.clone(), source_path.clone()).unwrap();
     //
     //
     //
@@ -143,16 +145,18 @@ fn build_ast(source_path: PathBuf) {
 fn build_analyze(file: PathBuf) {
     let source = handle_reading_file(&file);
     let tokens = lex(source.as_str());
-    let parent = PathBuf::from(
-        file.parent()
-            .expect("Unable to find parent for source file"),
-    );
+    //let parent = PathBuf::from(
+    //    file.parent()
+    //        .expect("Unable to find parent for source file"),
+    //);
+    
+    let parent = std::env::current_dir().unwrap();
 
 
     //
     // Run the configuration and module picker
     //
-    let mut package_info = PackageInfo::load(parent.clone()).unwrap();
+    let mut package_info = PackageInfo::load(parent.clone(), file.clone()).unwrap();
     //
     //
     //
@@ -180,16 +184,18 @@ fn build_analyze(file: PathBuf) {
 fn build_llvm_ir(file: PathBuf) {
     let source = handle_reading_file(&file);
     let tokens = lex(source.as_str());
-    let parent = PathBuf::from(
-        file.parent()
-            .expect("Unable to find parent for source file"),
-    );
+    //let parent = PathBuf::from(
+    //    file.parent()
+    //        .expect("Unable to find parent for source file"),
+    //);
+
+    let parent = std::env::current_dir().unwrap();
 
 
     //
     // Run the configuration and module picker
     //
-    let mut package_info = PackageInfo::load(parent.clone()).unwrap();
+    let mut package_info = PackageInfo::load(parent.clone(), file.clone()).unwrap();
     //
     //
     //
@@ -235,16 +241,17 @@ fn build_llvm_ir(file: PathBuf) {
 fn build_object(file: PathBuf) {
     let source = handle_reading_file(&file);
     let tokens = lex(source.as_str());
-    let parent = PathBuf::from(
-        file.parent()
-        .expect("Unable to find parent for source file"),
-    );
+    //let parent = PathBuf::from(
+    //    file.parent()
+    //    .expect("Unable to find parent for source file"),
+    //);
 
+    let parent = std::env::current_dir().unwrap();
 
     //
     // Run the configuration and module picker
     //
-    let mut package_info = PackageInfo::load(parent.clone()).unwrap();
+    let mut package_info = PackageInfo::load(parent.clone(), file.clone()).unwrap();
     //
     //
     //
@@ -301,16 +308,12 @@ fn print_tokens(file: PathBuf) {
 fn compile_program(file: PathBuf) {
     let source = handle_reading_file(&file);
     let tokens = lex(source.as_str());
-    //let parent = PathBuf::from(
-    //    file.parent()
-    //        .expect("Unable to find parent for source file"),
-    //);
     let parent = std::env::current_dir().unwrap();
 
     //
     // Run the configuration and module picker
     //
-    let mut package_info = PackageInfo::load(parent.clone()).unwrap();
+    let mut package_info = PackageInfo::load(parent.clone(), file.clone()).unwrap();
     //
     //
     //

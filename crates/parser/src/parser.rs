@@ -96,7 +96,7 @@ impl Parser {
                 statements.push(statement);
             }
         }
-
+        
         // todo: return Vec<ParseError>
         if self.contains_parse_error {
             eprintln!("Error, Could not parse program due to: {:#?}", self.errors);
@@ -108,8 +108,18 @@ impl Parser {
         if is_main {
             self.compilation_unit.add_global(module);
         } else {
-            self.compilation_unit.add_module(namespace, module);
+            self.compilation_unit.add_module(namespace.clone(), module);
         }
+
+        // Now also parse all source files present with the main source file as they land on the
+        // same namespace
+
+        if is_main {
+            for file in user_module.get_source_namespace_files() {
+                self.parse_file(file, namespace.clone(), user_module, true)?;
+            }
+        }
+
         //
         // parse all import dependencies
         //
@@ -130,7 +140,7 @@ impl Parser {
             // Get all the files in namespace
             let files = self.resolve_namespace(&space, user_module)?;
             for file in files {
-                self.parse_file(file, space.clone(), user_module)?;
+                self.parse_file(file, space.clone(), user_module, false)?;
             }
         }
 
@@ -1109,7 +1119,7 @@ impl Parser {
         }
     }
 
-    fn parse_file(&mut self, file: PathBuf, namespace: Vec<String>, user_module: &mut PackageInfo) -> Result<(), ParseError> {
+    fn parse_file(&mut self, file: PathBuf, namespace: Vec<String>, user_module: &mut PackageInfo, is_main_namespace: bool) -> Result<(), ParseError> {
         if self.visited_files.contains(&file) {
             return Ok(());
         }
@@ -1118,7 +1128,7 @@ impl Parser {
         let source = handle_reading_file(&file);
         let tokens = lexer::lexer::lex(&source);
         self.reset(tokens);
-        self.parse(&file.to_str().unwrap(), namespace, false, user_module)?;
+        self.parse(&file.to_str().unwrap(), namespace, is_main_namespace, user_module)?;
 
         Ok(())
     }

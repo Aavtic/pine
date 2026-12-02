@@ -1,7 +1,7 @@
 use utils::{get_all_files_and_directories_in_dir, get_all_directories_in_dir};
 use config::constants;
 
-use std::path::PathBuf;
+use std::path::{PathBuf, Path};
 use toml::Table;
 use toml::map::Map;
 use toml::value::Value;
@@ -29,11 +29,12 @@ pub struct PackageInfo {
     pub modules: Vec<Module>,
     pub package_path: PathBuf,
     pub module_memory: HashMap<String, Module>,
+    pub main_module_source_files: Vec<PathBuf>,
 }
 
 impl PackageInfo {
     // recursively loads all the packges from the project root
-    pub fn load(path: PathBuf) -> Result<Self, String> {
+    pub fn load(path: PathBuf,  main_path: PathBuf) -> Result<Self, String> {
         // get all the files in the path
         let files = get_all_files_and_directories_in_dir(path.to_str().unwrap()).iter().map(|file| PathBuf::from(file)).collect::<Vec<PathBuf>>();
 
@@ -45,7 +46,7 @@ impl PackageInfo {
         let configuration_file = files.iter().find(|x| x.file_name().unwrap().to_str().unwrap() == constants::PINE_CONFIGURATION_FILE).unwrap();
 
         // Get the package info
-        Ok(Self::load_pine_configurations_and_modules(configuration_file).unwrap())
+        Ok(Self::load_pine_configurations_and_modules(configuration_file, main_path).unwrap())
     }
 
     fn load_pine_module(path: PathBuf) -> Module {
@@ -55,7 +56,7 @@ impl PackageInfo {
         // get all the modules in current dir 
         let mut module_dirs: Vec<PathBuf> = Vec::new();
         for file in files {
-            if file.is_dir() && Self::confirm_is_module(&file) {
+            if file.is_dir() {
                 module_dirs.push(file)
             }
         }
@@ -79,12 +80,23 @@ impl PackageInfo {
         return false;
     }
 
-    fn load_pine_configurations_and_modules(path: &PathBuf) -> Result<Self, String> {
+    fn load_pine_configurations_and_modules(path: &PathBuf, main_path: PathBuf) -> Result<Self, String> {
         let configurations = Self::load_toml(path);
 
         if configurations["name"].as_str().is_none() {
             return Err(format!("Could not find name declaration in {}", path.to_str().unwrap()));
         }
+
+        //
+        // We need to get the source files in the same namespace as the main source file to land
+        // them in same namespace
+        let main_dir = main_path.parent().unwrap().to_path_buf();
+        let source_files_without_main = utils::get_all_source_files_in_dir(main_dir).into_iter()
+            .filter(|file| file.file_name().unwrap() != main_path.file_name().unwrap())
+            .collect::<Vec<_>>();
+        //
+        //
+
 
         let module_folder = path.parent().unwrap();
 
@@ -95,6 +107,7 @@ impl PackageInfo {
             package_path: PathBuf::from(path),
             modules: pine_modules.modules,
             module_memory: HashMap::new(),
+            main_module_source_files: source_files_without_main.iter().cloned().collect(),
         })
     }
 
@@ -153,5 +166,9 @@ impl PackageInfo {
         self.module_memory.insert(key, res_module.clone().unwrap().clone());
 
         return res_module;
+    }
+
+    pub fn get_source_namespace_files(&self) -> Vec<PathBuf> {
+        return self.main_module_source_files.clone();
     }
 }
