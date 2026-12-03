@@ -90,13 +90,21 @@ impl PackageInfo {
         //
         // We need to get the source files in the same namespace as the main source file to land
         // them in same namespace
-        let main_dir = main_path.parent().unwrap().to_path_buf();
+        let main_dir = {
+            if main_path.parent().unwrap().to_path_buf().is_empty() {
+                std::env::current_dir().unwrap()
+            } else if main_path.parent().unwrap() == PathBuf::from(".") {
+                std::env::current_dir().unwrap()
+            }else {
+                main_path.parent().unwrap().to_path_buf()
+            }
+        };
+
         let source_files_without_main = utils::get_all_source_files_in_dir(main_dir).into_iter()
             .filter(|file| file.file_name().unwrap() != main_path.file_name().unwrap())
             .collect::<Vec<_>>();
         //
         //
-
 
         let module_folder = path.parent().unwrap();
 

@@ -336,13 +336,7 @@ fn compile_program(file: PathBuf) {
         return;
     }
 
-    let file_name = file.to_str().unwrap();
-    let module_name = file_name
-        .split(".")
-        .next()
-        .map(|n| n.to_string())
-        .unwrap_or(file_name.replace(".alp", ""));
-
+    let module_name = file.file_stem().unwrap().to_str().unwrap().to_string();
 
     let ctx = CodeGen::create_context();
     let mut codegen_mod = CodeGenModules::new();
