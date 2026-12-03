@@ -1,0 +1,26 @@
+use io
+
+use MyPine/operations
+use MyPine/utils/format
+
+fn main() {
+    format.display_result(
+        "Addition",
+        operations.add(10, 20)
+    )
+
+    format.display_result(
+        "Subtraction",
+        operations.subtract(20, 10)
+    )
+
+    format.display_result(
+        "Multiplication",
+        operations.multiply(20, 30)
+    )
+
+    format.display_result_f32(
+        "Division",
+        operations.divide(40.0, 20.0)
+    )
+}
