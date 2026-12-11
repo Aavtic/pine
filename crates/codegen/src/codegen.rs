@@ -55,7 +55,7 @@ impl<'ctx> CodeGenModules<'ctx> {
         ctx: &'ctx Context,
         compilation_unit: ast::CompilationUnit,
         _parallel_compilation: bool,
-    ) -> Result<Vec<(String, Module<'ctx>)>, String> {
+    ) -> Result<Vec<(String, Module<'ctx>, NamespaceType)>, String> {
         let mut modules = Vec::new();
         let mut root_path = Vec::new();
 
@@ -72,7 +72,7 @@ impl<'ctx> CodeGenModules<'ctx> {
         ctx: &'ctx Context,
         namespace: ast::Namespace,
         namespace_path: &mut NamespaceType,
-        modules: &mut Vec<(String, Module<'ctx>)>,
+        modules: &mut Vec<(String, Module<'ctx>, NamespaceType)>,
     ) -> Result<(), String> {
         // collect all exports of each module in the namespace
 
@@ -98,7 +98,7 @@ impl<'ctx> CodeGenModules<'ctx> {
                 panic!("Invalid LLVM IR");
             }
 
-            modules.push((module.name, module_ref.clone()));
+            modules.push((module.name, module_ref.clone(), namespace_path.clone()));
         }
 
         // recursively compile all the modules in every namespace
