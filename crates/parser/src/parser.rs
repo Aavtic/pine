@@ -12,20 +12,20 @@ use utils::handle_reading_file;
 #[derive(Debug, Clone)]
 #[allow(unused)]
 pub enum ParseError {
-    ParseError(String, usize, usize),
-    UnexpectedToken(String, usize, usize),
+    ParseError(String, usize, usize, PathBuf),
+    UnexpectedToken(String, usize, usize, PathBuf),
 }
 impl fmt::Display for ParseError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             // TODO:
             // Add filename for better error messages
-            ParseError::ParseError(error, line, col) => {
-                write!(f, "SyntaxError: {}\nAt {}:{}", error, line, col)
+            ParseError::ParseError(error, line, col, file_name) => {
+                write!(f, "SyntaxError: {}\nAt {}:{}:{}", error, file_name.to_str().unwrap(), line, col)
             }
 
-            ParseError::UnexpectedToken(error, line, col) => {
-                write!(f, "ParseError: {}\nAt {}:{}", error, line, col)
+            ParseError::UnexpectedToken(error, line, col, file_name) => {
+                write!(f, "ParseError: {}\nAt {}:{}:{}", error, file_name.to_str().unwrap(), line, col, )
             }
         }
     }
@@ -50,6 +50,7 @@ pub struct Parser {
     errors: Vec<ParseError>,
     current: usize,
     contains_parse_error: bool,
+    current_file: PathBuf,
 
     // file information
     project_dir: PathBuf,
@@ -64,6 +65,7 @@ impl Parser {
             errors: Vec::new(),
             current: 0,
             contains_parse_error: false,
+            current_file: PathBuf::new(),
             project_dir,
             visited_files: HashSet::new(),
         }
@@ -280,6 +282,7 @@ impl Parser {
             self.peek().lexeme.clone(),
             self.peek().line,
             self.peek().column,
+            self.current_file.clone(),
         ));
         self.print_current_error();
         self.synchronize();
@@ -307,6 +310,7 @@ impl Parser {
                     ),
                     self.peek().line,
                     self.peek().column,
+                    self.current_file.clone(),
                 ));
             }
 
@@ -361,6 +365,8 @@ impl Parser {
                         ),
                         return_type_tok.line,
                         return_type_tok.column,
+                        self.current_file.clone(),
+
                     ));
                 }
             }
@@ -405,6 +411,7 @@ impl Parser {
                     ),
                     self.peek().line,
                     self.peek().column,
+                    self.current_file.clone(),
                 ));
             }
 
@@ -942,6 +949,7 @@ impl Parser {
             format!("Unexpected Token: {}", token.lexeme),
             token.line,
             token.column,
+            self.current_file.clone(),
         ))
     }
 }
@@ -980,7 +988,7 @@ impl Parser {
         }
         let line = self.peek().line;
         let col = self.peek().column;
-        return Err(ParseError::ParseError(msg.to_string(), line, col));
+        return Err(ParseError::ParseError(msg.to_string(), line, col, self.current_file.clone()));
     }
 
     fn advance(&mut self) -> Token {
@@ -1076,6 +1084,7 @@ impl Parser {
             ),
             69,
             69,
+            self.current_file.clone(),
         ))
     }
 
@@ -1104,6 +1113,7 @@ impl Parser {
                     format!("Could not find module: {:?}", namespaces.join("/")),
                     69,
                     69,
+                    self.current_file.clone(),
                 ));
             }
 
@@ -1115,6 +1125,7 @@ impl Parser {
                 format!("Could not find module: {:?}", namespace_root),
                 69,
                 69,
+                self.current_file.clone(),
             ))
         }
     }
@@ -1128,7 +1139,9 @@ impl Parser {
         let source = handle_reading_file(&file);
         let tokens = lexer::lexer::lex(&source);
         self.reset(tokens);
+        self.current_file = file.clone();
         self.parse(&file.to_str().unwrap(), namespace, is_main_namespace, user_module)?;
+        self.current_file = "UNDEFINED".into();
 
         Ok(())
     }
