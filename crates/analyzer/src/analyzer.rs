@@ -764,37 +764,67 @@ impl Analyzer {
             } => {
                 self.typecheck_expr(condition, env)?;
 
-                if condition.ty != DataType::Boolean {
-                    // Worst error message
-                    // Improve this
-                    return Err(format!(
-                        "Only Expressions resolving to a boolean is allowed in if condition")
-                                .create_error()
-                                .add_line(69)
-                                .add_column(69)
-                                .add_file_name(&self.module_name)
-                                .add_package_name(&self.package_name)
-                                .clone()
-                    );
+                fn analyze_condition(condition: &mut Box<ast::TypedExpr>, module_name: String, package_name: String) -> Result<(), ErrorMsg> {
+                    if condition.ty != DataType::Boolean {
+                        // Worst error message
+                        // Improve this
+                        return Err(format!(
+                                "Only Expressions resolving to a boolean is allowed in if condition")
+                            .create_error()
+                            .add_line(69)
+                            .add_column(69)
+                            .add_file_name(&module_name)
+                            .add_package_name(&package_name)
+                            .clone()
+                        );
+                    }
+                    Ok(())
                 }
+
+                analyze_condition(condition, self.module_name.clone(), self.package_name.clone())?;
+
 
                 let mut if_block_env = env.clone();
                 let mut else_block_env = env.clone();
 
-                let mut if_expr_ty = DataType::Unknown;
-                let mut else_expr_ty = DataType::Unknown;
+                let mut if_expr_ty = DataType::Unit;
+                let mut else_expr_ty = DataType::Unit;
 
+                // typecheck both if and else
                 for stmt in if_block.iter_mut() {
-                    if_expr_ty = self.typecheck_statement(stmt, &mut if_block_env)?;
+                    let ty = self.typecheck_statement(stmt, &mut if_block_env)?;
+                    if_expr_ty = match stmt.clone() {
+                        Statement::Return(_) => {
+                            ty
+                        }
+                        _ => { if_expr_ty }
+                    }
                 }
 
-                if else_block.is_some() {
-                    for stmt in else_block.as_mut().unwrap().iter_mut() {
-                        else_expr_ty = self.typecheck_statement(stmt, &mut else_block_env)?;
-                    }
-                } else {
-                    else_expr_ty = if_expr_ty.clone()
+                for stmt in else_block.as_mut().unwrap().iter_mut() {
+                    let ty = self.typecheck_statement(stmt, &mut else_block_env)?;
+
+                    else_expr_ty = match stmt {
+                        Statement::Return(_) => {
+                            ty
+                        },
+                        Statement::Expr(typ_expr) => {
+                            let x = match typ_expr.expr.clone() {
+                                Expr::If{ if_block: _, condition: _, else_block: _ } => typ_expr.ty.clone(),
+                                _ => else_expr_ty
+                            };
+                            x
+                        }
+                        _ => else_expr_ty
+                    };
+
                 }
+
+
+                if else_block.iter().len() == 0 {
+                    else_expr_ty = if_expr_ty.clone();
+                }
+
 
                 if if_expr_ty != else_expr_ty {
                     return Err(format!(
