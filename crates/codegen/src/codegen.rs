@@ -362,7 +362,7 @@ impl<'ctx> CodeGen<'ctx> {
             Statement::VariableDeclaration(vardecl) => {
                 let expr = vardecl.clone().value;
                 let val = self.compile_expression(expr.expr, vardecl.data_type.clone())?
-                    .ok_or_else(|| "Expected value found Unit")?;
+                    .ok_or_else(|| format!("Expected value found Unit in variable: {}", vardecl.name))?;
 
                 if let Some(variable) = self.variables.get(&vardecl.name) {
                     self.builder.build_store(variable.ptr, val).unwrap();
@@ -1615,10 +1615,25 @@ impl<'ctx> CodeGen<'ctx> {
                 self.builder.position_at_end(then_bb);
                 let mut then_val: Option<BasicValueEnum<'ctx>> = None;
 
+                let mut first_return = true;
                 for stmt in if_block {
                     if let Some(val) = self.compile_statement(&stmt, None)? {
                         // Should be safe ig
-                        then_val = Some(val);
+                        //
+                        // Only assign type when there is a
+                        // return statement in the block 
+                        // otherwise the type must be unit (left as None)
+                        then_val = match stmt {
+                            Statement::Return(_) => {
+                                if first_return {
+                                    first_return = false;
+                                    Some(val)
+                                } else {
+                                    then_val
+                                }
+                            },
+                            _ => then_val,
+                        }
                     }
                 }
 
@@ -1635,9 +1650,23 @@ impl<'ctx> CodeGen<'ctx> {
                 let mut else_val: Option<BasicValueEnum<'ctx>> = None;
 
                 if else_block.is_some() {
+                    first_return = true;
                     for stmt in else_block.unwrap() {
                         if let Some(val) = self.compile_statement(&stmt, None)? {
-                            else_val = Some(val);
+                            // Only assign type when there is a
+                            // return statement in the block 
+                            // otherwise the type must be unit (left as None)
+                            else_val = match stmt {
+                                Statement::Return(_) => {
+                                    if first_return {
+                                        first_return = false;
+                                        Some(val)
+                                    } else {
+                                        else_val
+                                    }
+                                }
+                                _ => else_val
+                            }
                         }
                     }
                 }
@@ -1661,6 +1690,12 @@ impl<'ctx> CodeGen<'ctx> {
                     // Return a dummy value - the actual return happened in the branches
                     return Ok(None);
 
+                } else if then_val.is_none() && else_val.is_none() { // Incase both branches return
+                                                                     // Unit (when the last
+                                                                     // statement calls a unit
+                                                                     // function or is variable assignment)
+                    self.builder.position_at_end(merge_bb);
+                    return Ok(None);
                 } else {
                     self.builder.position_at_end(merge_bb);
 
