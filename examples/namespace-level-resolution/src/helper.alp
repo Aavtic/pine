@@ -1,0 +1,3 @@
+fn calculate_percent(a: f32, b: f32) -> f32 {
+    (a / 100.0) * b
+}

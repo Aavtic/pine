@@ -1,0 +1,11 @@
+use io
+
+fn main() {
+    let a = 40.0
+    let b = 60.0
+
+    let percent = calculate_percent(a, b)
+
+    io.println("40 percentage of 60 is")
+    io.printf(percent)
+}
