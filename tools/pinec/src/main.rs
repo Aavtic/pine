@@ -227,7 +227,7 @@ fn build_llvm_ir(file: PathBuf) {
             panic!("{:?}", err);
     });
 
-    for (name, module) in modules {
+    for (name, module, _) in modules {
         println!(">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>");
         println!("[+] INFO: {}", name);
         module.print_to_stderr();
@@ -293,8 +293,8 @@ fn build_object(file: PathBuf) {
             panic!("{:?}", err);
     });
 
-    for (name, module) in modules {
-        linker::ObjectCompiler::compile_module(&module, &name, file.parent().unwrap());
+    for (name, module, namespace) in modules {
+        linker::ObjectCompiler::compile_module(&module, &name, file.parent().unwrap(), namespace);
     }
     linker::ObjectLinker::compile_runtime(&module_name);
 }
@@ -347,9 +347,9 @@ fn compile_program(file: PathBuf) {
     });
 
     let mut object_files = Vec::new();
-    for (module_name, module_ref) in modules {
+    for (module_name, module_ref, namespace) in modules {
         println!("Compiling {}", module_name);
-        let obj_file = linker::ObjectCompiler::compile_module(&module_ref, &module_name, file.parent().unwrap());
+        let obj_file = linker::ObjectCompiler::compile_module(&module_ref, &module_name, file.parent().unwrap(), namespace);
         object_files.push(obj_file);
     }
     println!("Building {}", module_name);
