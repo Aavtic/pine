@@ -2,6 +2,7 @@ use std::{io::Error, process::Output};
 use std::path::{Path, PathBuf}; 
 use utils::get_all_files_in_dir;
 use config::stdlib;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use inkwell::{
     module::Module,
@@ -13,7 +14,7 @@ pub struct ObjectCompiler;
 pub struct ObjectLinker;
 
 impl ObjectCompiler {
-    pub fn compile_module(module: &Module, name: &str, output_dir: &Path) -> PathBuf {
+    pub fn compile_module(module: &Module, name: &str, output_dir: &Path, namespace: Vec<String>) -> PathBuf {
         const OPTIMIZATION_LEVEL: OptimizationLevel = OptimizationLevel::Aggressive;
         const RELOC_MODE: RelocMode = RelocMode::PIC;
         const CODE_MODEL: CodeModel = CodeModel::Large;
@@ -41,7 +42,13 @@ impl ObjectCompiler {
             format!("{}.o", file_name)
         };
 
-        let output_path = output_dir.join(std::path::Path::new(&output_name));
+        let object_file_name = {
+            let mut temp = namespace;
+            temp.push(output_name);
+            temp.join("_")
+        };
+
+        let output_path = output_dir.join(std::path::Path::new(&object_file_name));
         target_machine.write_to_file(module, FileType::Object, &output_path).unwrap();
         return output_path;
     }
