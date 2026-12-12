@@ -3,6 +3,8 @@ use ast::types::DataType;
 use ast::{BinaryOp, Expr, Imports, Literal, Namespace, TypeEnv, UnaryOp};
 use errors::errors::{ErrorMsg, ErrorCreation, IntoError};
 
+use std::collections::HashMap;
+
 pub const INBUILT_FUNCTIONS: [&str; 2] = ["print", "println"];
 
 enum NamespaceType {
@@ -26,7 +28,7 @@ impl Analyzer {
             imports: Imports::new(),
             exports: TypeEnv::new(),
 
-            module_name: "Unkonwn".into(),
+            module_name: "Unknown".into(),
             package_name: "Unknown".into(),
         };
     }
@@ -61,12 +63,32 @@ impl Analyzer {
         self.package_name = ast::namespace_to_string(_namespace_vec);
         let modules = space.get_all_modules_mut();
 
+        //
+        // use modules.export here to pass
+        // this exports of each module in a namespace to the module which
+        // is being analyzed so it will 
+        // have information of the functions in the same module!
+        //
+
+        let all_namespace_exports: HashMap<_, _> = HashMap::from_iter(modules.into_iter().map(|module| (module.name.clone(), module.exports.clone())).collect::<Vec<_>>());
+
         for module in modules.iter_mut() {
+
+            // get the exports of all items in the namespace
+            // to inject to the module to have visibility
+
+            // This is the worst way to do this
+            // TODO: find a better way
+            // get it working first then make it better uwu!
+            let injected_namespace_exports: Vec<TypeEnv> = 
+                all_namespace_exports.clone().into_iter().filter(|pair| (pair).0 != module.name).map(|pair| pair.1).collect();
+
             self.module_name = module.name.clone();
             self.analyze(
                 &mut module.ast,
                 module.imports.clone(),
                 AnalysisMode::Semantic,
+                injected_namespace_exports,
             )?;
             self.reset();
         }
@@ -172,13 +194,24 @@ impl Analyzer {
     }
 
     fn analyze_exports(&mut self, modu: &mut ast::Module) -> Result<(), ErrorMsg> {
-        self.analyze(&mut modu.ast, Imports::new(), AnalysisMode::Exports)?;
+        self.analyze(&mut modu.ast, Imports::new(), AnalysisMode::Exports, Vec::new())?;
         let exports = self.get_exports();
         modu.add_exports(exports);
         self.reset();
 
         Ok(())
     }
+
+    //fn populate_modules_in_same_namespace(&mut self, namespace: &mut Namespace) -> Result<(), ErrorMsg> {
+    //    for module in namespace.get_all_modules_mut() {
+    //        self.analyze_exports(module)?;
+    //    }
+    //
+    //    for (_, space) in namespace.get_all_namespaces_mut() {
+    //        self.populate_exports(space)?;
+    //    }
+    //    Ok(())
+    //}
 }
 
 #[derive(PartialEq)]
@@ -193,6 +226,10 @@ impl Analyzer {
         ast: &mut Vec<Statement>,
         imports: Imports,
         mode: AnalysisMode,
+
+        injected_env: Vec<TypeEnv>, // These are variables / functions which are visible to the
+                                    // current module (can be from the same namespace, different
+                                    // files)
     ) -> Result<(), ErrorMsg> {
         let mut env = TypeEnv::new();
         self.imports = imports;
@@ -213,6 +250,9 @@ impl Analyzer {
                 env.insert(name, func_type);
             }
         }
+
+        // Inject the namespace and other visible values
+        env.extend(injected_env.into_iter().flatten());
 
         if mode == AnalysisMode::Exports {
             self.exports = env.clone();
@@ -263,8 +303,9 @@ impl Analyzer {
                 for body_stmt in fndef.body.iter_mut() {
                     body_type = self.typecheck_statement(body_stmt, &mut local_env)?;
                 }
-
+                //
                 // Verify return type matches (if not Unknown)
+                //
                 if fndef.ret_type != DataType::Unknown && body_type != DataType::Void {
                     let _ = fndef.ret_type.unify(&body_type)
                         .map_err(|err| {
@@ -276,6 +317,16 @@ impl Analyzer {
                             .add_package_name(&self.package_name)
                             .clone()
                     });
+                }
+
+                // check if function return type and last body type matches (exception for main)
+                if fndef.ret_type != body_type  && fndef.ret_type != DataType::Unit && body_type != DataType::Unit {
+                    return Err(format!("Function {} expects return value {} but implicitely returning {}", fndef.fn_name.lexeme, fndef.ret_type.to_str(), body_type.to_str()).create_error()
+                            .add_line(69)
+                            .add_column(69)
+                            .add_file_name(&self.module_name)
+                            .add_package_name(&self.package_name)
+                            .clone());
                 }
 
                 // Look into this
@@ -683,7 +734,7 @@ impl Analyzer {
                                 .add_column(69)
                                 .add_file_name(&self.module_name)
                                 .add_package_name(&self.package_name)
-                                .clone();
+                                .clone()
                         });
                     }
 
@@ -713,37 +764,67 @@ impl Analyzer {
             } => {
                 self.typecheck_expr(condition, env)?;
 
-                if condition.ty != DataType::Boolean {
-                    // Worst error message
-                    // Improve this
-                    return Err(format!(
-                        "Only Expressions resolving to a boolean is allowed in if condition")
-                                .create_error()
-                                .add_line(69)
-                                .add_column(69)
-                                .add_file_name(&self.module_name)
-                                .add_package_name(&self.package_name)
-                                .clone()
-                    );
+                fn analyze_condition(condition: &mut Box<ast::TypedExpr>, module_name: String, package_name: String) -> Result<(), ErrorMsg> {
+                    if condition.ty != DataType::Boolean {
+                        // Worst error message
+                        // Improve this
+                        return Err(format!(
+                                "Only Expressions resolving to a boolean is allowed in if condition")
+                            .create_error()
+                            .add_line(69)
+                            .add_column(69)
+                            .add_file_name(&module_name)
+                            .add_package_name(&package_name)
+                            .clone()
+                        );
+                    }
+                    Ok(())
                 }
+
+                analyze_condition(condition, self.module_name.clone(), self.package_name.clone())?;
+
 
                 let mut if_block_env = env.clone();
                 let mut else_block_env = env.clone();
 
-                let mut if_expr_ty = DataType::Unknown;
-                let mut else_expr_ty = DataType::Unknown;
+                let mut if_expr_ty = DataType::Unit;
+                let mut else_expr_ty = DataType::Unit;
 
+                // typecheck both if and else
                 for stmt in if_block.iter_mut() {
-                    if_expr_ty = self.typecheck_statement(stmt, &mut if_block_env)?;
+                    let ty = self.typecheck_statement(stmt, &mut if_block_env)?;
+                    if_expr_ty = match stmt.clone() {
+                        Statement::Return(_) => {
+                            ty
+                        }
+                        _ => { if_expr_ty }
+                    }
                 }
 
-                if else_block.is_some() {
-                    for stmt in else_block.as_mut().unwrap().iter_mut() {
-                        else_expr_ty = self.typecheck_statement(stmt, &mut else_block_env)?;
-                    }
-                } else {
-                    else_expr_ty = if_expr_ty.clone()
+                for stmt in else_block.as_mut().unwrap().iter_mut() {
+                    let ty = self.typecheck_statement(stmt, &mut else_block_env)?;
+
+                    else_expr_ty = match stmt {
+                        Statement::Return(_) => {
+                            ty
+                        },
+                        Statement::Expr(typ_expr) => {
+                            let x = match typ_expr.expr.clone() {
+                                Expr::If{ if_block: _, condition: _, else_block: _ } => typ_expr.ty.clone(),
+                                _ => else_expr_ty
+                            };
+                            x
+                        }
+                        _ => else_expr_ty
+                    };
+
                 }
+
+
+                if else_block.iter().len() == 0 {
+                    else_expr_ty = if_expr_ty.clone();
+                }
+
 
                 if if_expr_ty != else_expr_ty {
                     return Err(format!(

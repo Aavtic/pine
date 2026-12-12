@@ -5,6 +5,9 @@ use clap::{Args, Subcommand};
 
 use lexer::lexer::{Token, lex};
 use parser::parser::Parser;
+
+use package_info::PackageInfo;
+
 //use analyzer::analyzer::Analyzer;
 //use codegen::codegen::{CodeGen, CodeGenModules};
 //use linker::linker;
@@ -85,34 +88,39 @@ fn main() {
     }
 }
 
-fn _print_ast_to_dot(source_path: PathBuf, out_file: PathBuf) {
-    let source = handle_reading_file(&source_path);
-    let tokens = lex(source.as_str());
-    let parent = PathBuf::from(source_path.parent().expect("Unable to find parent for source file"));
-    let mut parser = Parser::new(tokens, parent);
-
-    parser.parse("main", vec!["root".into()], false).unwrap_or_else(|err| panic!("Couldn't parse the program due to: \n{}", err));
-    //let mut ast = parser.get_compilation_unit().get_module("main").unwrap().ast.clone();
-
-    unimplemented!();
-
-    //match ast {
-    //    Ok(ast) => {
-    //        parser.dump_ast(ast, out_file);
-    //    }
-    //    Err(err) => {
-    //        eprintln!("{}", err);
-    //    }
-    //}
-}
+//fn _print_ast_to_dot(source_path: PathBuf, out_file: PathBuf) {
+//    let source = handle_reading_file(&source_path);
+//    let tokens = lex(source.as_str());
+//    let parent = PathBuf::from(source_path.parent().expect("Unable to find parent for source file"));
+//    let mut parser = Parser::new(tokens, parent);
+//
+//
+//    //let mut package_info = PackageInfo::load(parent.clone(), file.clone()).unwrap();
+//
+//    //parser.parse(PROJECT_ROOT, vec!["root".into()], false, &mut package_info).unwrap_or_else(|err| panic!("Couldn't parse the program due to: \n{}", err));
+//    ////let mut ast = parser.get_compilation_unit().get_module("main").unwrap().ast.clone();
+//
+//    unimplemented!();
+//
+//    //match ast {
+//    //    Ok(ast) => {
+//    //        parser.dump_ast(ast, out_file);
+//    //    }
+//    //    Err(err) => {
+//    //        eprintln!("{}", err);
+//    //    }
+//    //}
+//}
 
 fn build_ast(source_path: PathBuf) {
     let source = handle_reading_file(&source_path);
     let tokens = lex(source.as_str());
     let parent = PathBuf::from(source_path.parent().expect("Unable to find parent for source file"));
-    let mut parser = Parser::new(tokens, parent);
+    let mut parser = Parser::new(tokens, parent.clone());
 
-    parser.parse(PROJECT_ROOT, vec![PROJECT_ROOT.into()], true).unwrap_or_else(|err| panic!("Couldn't parse the program due to: \n{}", err));
+    let mut package_info = PackageInfo::load(parent, source_path.clone()).unwrap();
+
+    parser.parse(PROJECT_ROOT, vec![PROJECT_ROOT.into()], true, &mut package_info).unwrap_or_else(|err| panic!("Couldn't parse the program due to: \n{}", err));
     let ast = parser.get_compilation_unit();
 
     println!("{:#?}", ast);

@@ -1,0 +1,13 @@
+use io
+
+fn display_result(operation: str, result: i32) {
+    io.print(operation)
+    io.print(": ")
+    io.printd(result)
+}
+
+fn display_result_f32(operation: str, result: f32) {
+    io.print(operation)
+    io.print(": ")
+    io.printf(result)
+}

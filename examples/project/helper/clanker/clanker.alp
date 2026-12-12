@@ -1,0 +1,7 @@
+use io
+
+fn get_clanker_help(clanker: str) {
+    io.print("Using: ")
+    io.print(clanker)
+    io.println(" to solve problem...")
+}

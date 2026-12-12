@@ -7,3 +7,11 @@ const char* pine_read_line_stdin(char *prompt) {
     scanf("%s", input);
     return input;
 }
+
+
+const int pine_read_line_int_stdin(char *prompt) {
+    int digit = 0;
+    printf("%s", prompt);
+    scanf("%d", &digit);
+    return digit;
+}

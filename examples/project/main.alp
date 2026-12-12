@@ -1,0 +1,13 @@
+use io
+use MyPine/helper
+use MyPine/helper/clanker
+
+fn main() {
+    helper.print_hello_world()
+
+    helper.start_routes("GET", "/check-health")
+
+    clanker.get_clanker_help("Claude")
+
+    return 0;
+}

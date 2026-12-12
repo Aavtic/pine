@@ -2,6 +2,7 @@ use ast::DataType;
 //use ast::ast;
 use config::{constants, stdlib};
 use lexer::lexer::{Object, Token, TokenType};
+use package_info::PackageInfo;
 use std::collections::HashSet;
 
 use std::fmt;
@@ -11,20 +12,20 @@ use utils::handle_reading_file;
 #[derive(Debug, Clone)]
 #[allow(unused)]
 pub enum ParseError {
-    ParseError(String, usize, usize),
-    UnexpectedToken(String, usize, usize),
+    ParseError(String, usize, usize, PathBuf),
+    UnexpectedToken(String, usize, usize, PathBuf),
 }
 impl fmt::Display for ParseError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             // TODO:
             // Add filename for better error messages
-            ParseError::ParseError(error, line, col) => {
-                write!(f, "SyntaxError: {}\nAt {}:{}", error, line, col)
+            ParseError::ParseError(error, line, col, file_name) => {
+                write!(f, "SyntaxError: {}\nAt {}:{}:{}", error, file_name.to_str().unwrap(), line, col)
             }
 
-            ParseError::UnexpectedToken(error, line, col) => {
-                write!(f, "ParseError: {}\nAt {}:{}", error, line, col)
+            ParseError::UnexpectedToken(error, line, col, file_name) => {
+                write!(f, "ParseError: {}\nAt {}:{}:{}", error, file_name.to_str().unwrap(), line, col, )
             }
         }
     }
@@ -49,6 +50,7 @@ pub struct Parser {
     errors: Vec<ParseError>,
     current: usize,
     contains_parse_error: bool,
+    current_file: PathBuf,
 
     // file information
     project_dir: PathBuf,
@@ -63,6 +65,7 @@ impl Parser {
             errors: Vec::new(),
             current: 0,
             contains_parse_error: false,
+            current_file: PathBuf::new(),
             project_dir,
             visited_files: HashSet::new(),
         }
@@ -86,6 +89,8 @@ impl Parser {
         module_name: &str,
         namespace: Vec<String>,
         is_main: bool,
+
+        user_module: &mut PackageInfo,
     ) -> Result<(), ParseError> {
         let mut statements = Vec::new();
         while !self.is_end() {
@@ -93,7 +98,7 @@ impl Parser {
                 statements.push(statement);
             }
         }
-
+        
         // todo: return Vec<ParseError>
         if self.contains_parse_error {
             eprintln!("Error, Could not parse program due to: {:#?}", self.errors);
@@ -105,8 +110,18 @@ impl Parser {
         if is_main {
             self.compilation_unit.add_global(module);
         } else {
-            self.compilation_unit.add_module(namespace, module);
+            self.compilation_unit.add_module(namespace.clone(), module);
         }
+
+        // Now also parse all source files present with the main source file as they land on the
+        // same namespace
+
+        if is_main {
+            for file in user_module.get_source_namespace_files() {
+                self.parse_file(file, namespace.clone(), user_module, true)?;
+            }
+        }
+
         //
         // parse all import dependencies
         //
@@ -125,11 +140,12 @@ impl Parser {
         for import in imports {
             let space = import.import_namespace.clone();
             // Get all the files in namespace
-            let files = self.resolve_namespace(&space)?;
+            let files = self.resolve_namespace(&space, user_module)?;
             for file in files {
-                self.parse_file(file, space.clone())?;
+                self.parse_file(file, space.clone(), user_module, false)?;
             }
         }
+
 
         Ok(())
     }
@@ -266,6 +282,7 @@ impl Parser {
             self.peek().lexeme.clone(),
             self.peek().line,
             self.peek().column,
+            self.current_file.clone(),
         ));
         self.print_current_error();
         self.synchronize();
@@ -293,6 +310,7 @@ impl Parser {
                     ),
                     self.peek().line,
                     self.peek().column,
+                    self.current_file.clone(),
                 ));
             }
 
@@ -324,7 +342,7 @@ impl Parser {
         )?;
 
         // Now Check if Function return type is defined
-        let mut return_type = DataType::Unknown;
+        let mut return_type = DataType::Unit;
 
         if self.check(TokenType::RightArrow) {
             self.advance();
@@ -347,6 +365,8 @@ impl Parser {
                         ),
                         return_type_tok.line,
                         return_type_tok.column,
+                        self.current_file.clone(),
+
                     ));
                 }
             }
@@ -391,6 +411,7 @@ impl Parser {
                     ),
                     self.peek().line,
                     self.peek().column,
+                    self.current_file.clone(),
                 ));
             }
 
@@ -928,6 +949,7 @@ impl Parser {
             format!("Unexpected Token: {}", token.lexeme),
             token.line,
             token.column,
+            self.current_file.clone(),
         ))
     }
 }
@@ -966,7 +988,7 @@ impl Parser {
         }
         let line = self.peek().line;
         let col = self.peek().column;
-        return Err(ParseError::ParseError(msg.to_string(), line, col));
+        return Err(ParseError::ParseError(msg.to_string(), line, col, self.current_file.clone()));
     }
 
     fn advance(&mut self) -> Token {
@@ -1062,31 +1084,53 @@ impl Parser {
             ),
             69,
             69,
+            self.current_file.clone(),
         ))
     }
 
-    fn resolve_namespace(&mut self, namespaces: &Vec<String>) -> Result<Vec<PathBuf>, ParseError> {
+    fn resolve_namespace(&mut self, namespaces: &Vec<String>, user_package_info: &mut PackageInfo) -> Result<Vec<PathBuf>, ParseError> {
         // todo add current dir/user defined namespaces
         // check stdlib
+
         let mut namespace_root = stdlib::stdlib_path();
         for namespace in namespaces {
             namespace_root.push(namespace);
         }
 
+        // Check if the import is a standard library module
         if namespace_root.exists() {
             Ok(utils::get_all_files_in_dir_as_path(
                 namespace_root.as_os_str().to_str().unwrap(),
             ))
+                // Check if the import is a user defined module import
+        } else if namespaces.first().unwrap() == &user_package_info.package_name {
+            // It must be a user defined module import
+
+            let module_fetch = user_package_info.get_module(namespaces.clone());
+
+            if module_fetch.is_none() {  
+                return Err(ParseError::ParseError(
+                    format!("Could not find module: {:?}", namespaces.join("/")),
+                    69,
+                    69,
+                    self.current_file.clone(),
+                ));
+            }
+
+            return Ok(module_fetch.unwrap().module_source_files);
+
         } else {
+
             Err(ParseError::ParseError(
                 format!("Could not find module: {:?}", namespace_root),
                 69,
                 69,
+                self.current_file.clone(),
             ))
         }
     }
 
-    fn parse_file(&mut self, file: PathBuf, namespace: Vec<String>) -> Result<(), ParseError> {
+    fn parse_file(&mut self, file: PathBuf, namespace: Vec<String>, user_module: &mut PackageInfo, is_main_namespace: bool) -> Result<(), ParseError> {
         if self.visited_files.contains(&file) {
             return Ok(());
         }
@@ -1095,7 +1139,9 @@ impl Parser {
         let source = handle_reading_file(&file);
         let tokens = lexer::lexer::lex(&source);
         self.reset(tokens);
-        self.parse(&file.to_str().unwrap(), namespace, false)?;
+        self.current_file = file.clone();
+        self.parse(&file.to_str().unwrap(), namespace, is_main_namespace, user_module)?;
+        self.current_file = "UNDEFINED".into();
 
         Ok(())
     }

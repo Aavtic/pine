@@ -1,0 +1,5 @@
+use io
+
+fn print_helper() {
+    io.println("Hello World!")
+}

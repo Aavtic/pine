@@ -29,8 +29,8 @@ impl DataType {
             DataType::Str => "str",
             DataType::Pointer(_) => "ptr",
             DataType::Void  => "void",
-            DataType::Boolean => "boolean",
-            DataType::Function{..} => "function",
+            DataType::Boolean => "bool",
+            DataType::Function{..} => "fn",
             DataType::Unknown => "unknown",
             DataType::Unit => "unit",
         }
@@ -48,7 +48,7 @@ impl DataType {
             "f64" => DataType::F64,
             "str" => DataType::Str,
             "bool" => DataType::Boolean,
-            _     => {println!("[INFO]: Creating unknown type");
+            _     => {println!("[INFO]: Creating unknown type: {}", lexeme);
                 DataType::Unknown
             },
         }

@@ -1,10 +1,5 @@
 use io
-use math
-use time/convert
 
 fn main() {
-    io.println("Hello Friend")
-    io.println("Hello Friend!")
-
-    return 0
+    io.println("Hello World!")
 }
