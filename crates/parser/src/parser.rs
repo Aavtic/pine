@@ -768,6 +768,7 @@ impl Parser {
         return expr;
     }
 
+
     fn unary(&mut self) -> Result<ast::Expr, ParseError> {
         if matches_token!(self, TokenType::Bang, TokenType::Minus) {
             let operator = self.previous();
@@ -784,7 +785,31 @@ impl Parser {
             });
         }
 
-        return self.call();
+        return self.casting();
+    }
+
+
+    //
+    // casting rule
+    // E.g 10 as f32
+    //
+
+    fn casting(&mut self) -> Result<ast::Expr, ParseError> {
+        let mut expr = self.call()?;
+        
+        while matches_token!(self, TokenType::As) {
+            let target_type = self.consume(
+                TokenType::Identifier,
+                "Expected type after `as`"
+            )?;
+
+            expr = ast::Expr::Cast {
+                expr: Box::new(ast::TypedExpr::unknown(expr)),
+                target_type: DataType::from(&target_type.lexeme),
+            };
+        }
+
+        Ok(expr)
     }
 
     fn call(&mut self) -> Result<ast::Expr, ParseError> {

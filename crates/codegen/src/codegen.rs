@@ -3,7 +3,6 @@ use std::collections::HashMap;
 use crate::{function::Function, variable::Variable};
 
 use analyzer::analyzer::INBUILT_FUNCTIONS;
-use ast::TypeEnv;
 
 pub const INBUILT_FUNCTIONS_TO_ABI: [&str; 2] = ["pine_print", "pine_println"];
 
@@ -1775,7 +1774,17 @@ impl<'ctx> CodeGen<'ctx> {
                     .i64_type()
                     .const_int(0, false)
                     .as_basic_value_enum()))
-            }
+            },
+
+            Expr::Cast{expr: inner, target_type}=> {
+                let from_type = inner.ty;
+                let value = self.compile_expression(inner.expr, Some(from_type.clone()))?
+                    .ok_or("Expected value, found Unit")?;
+
+                let result = self.change_to_llvm_type(from_type, target_type, value)?;
+
+                Ok(Some(result))
+            },
         }
     }
 
@@ -1786,36 +1795,24 @@ impl<'ctx> CodeGen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         match lit {
             Literal::Number(n) => {
-                if expected.is_none() {
-                    unreachable!()
+                let ty = expected.unwrap_or(DataType::I32);
+
+                match ty {
+                    DataType::I32 => Ok(self.context.i32_type()
+                        .const_int(n as u64, true).into()),
+
+                    DataType::I64 => Ok(self.context.i64_type()
+                        .const_int(n as u64, true).into()),
+
+                    DataType::U32 => Ok(self.context.i32_type()
+                        .const_int(n as u64, false).into()),
+
+                    DataType::U64 => Ok(self.context.i64_type()
+                        .const_int(n as u64, false).into()),
+
+                    _ => Err(format!("Invalid integer literal type: {}", ty.to_str())),
                 }
-                return Ok(match expected.unwrap() {
-                    DataType::I32 => self
-                        .context
-                        .i32_type()
-                        .const_int(n as u64, true)
-                        .as_basic_value_enum(),
 
-                    DataType::I64 => self
-                        .context
-                        .i64_type()
-                        .const_int(n as u64, true)
-                        .as_basic_value_enum(),
-
-                    DataType::U32 => self
-                        .context
-                        .i32_type()
-                        .const_int(n as u64, false)
-                        .as_basic_value_enum(),
-
-                    DataType::U64 => self
-                        .context
-                        .i32_type()
-                        .const_int(n as u64, false)
-                        .as_basic_value_enum(),
-
-                    _ => unreachable!(),
-                });
             }
             Literal::Float(n) => {
                 if expected.is_none() {
@@ -1866,10 +1863,81 @@ impl<'ctx> CodeGen<'ctx> {
             _ => unimplemented!(),
         }
     }
+}
 
 
+impl<'ctx> CodeGen<'ctx> {
 
+pub fn change_to_llvm_type(
+    &mut self,
+    from_type: DataType,
+    to_type: DataType,
+    value: BasicValueEnum<'ctx>,
+) -> Result<BasicValueEnum<'ctx>, String> {
+    let result = match (&from_type, &to_type) {
+        // Integer widening / narrowing
+        (DataType::I32, DataType::I64) => {
+            self.builder.build_int_s_extend(
+                value.into_int_value(),
+                self.context.i64_type(),
+                "cast",
+            ).map_err(|err| err.to_string())?.as_basic_value_enum()
+        }
 
+        (DataType::I64, DataType::I32) => {
+            self.builder.build_int_truncate(
+                value.into_int_value(),
+                self.context.i32_type(),
+                "cast",
+            ).map_err(|err| err.to_string())?.as_basic_value_enum()
+        }
+
+        // Integer to float
+        (DataType::I32, DataType::F32) => {
+            self.builder.build_signed_int_to_float(
+                value.into_int_value(),
+                self.context.f32_type(),
+                "cast",
+            ).map_err(|err| err.to_string())?.as_basic_value_enum()
+        }
+
+        (DataType::I32, DataType::F64) => {
+            self.builder.build_signed_int_to_float(
+                value.into_int_value(),
+                self.context.f64_type(),
+                "cast",
+            ).map_err(|err| err.to_string())?.as_basic_value_enum()
+        }
+
+        // Float widening / narrowing
+        (DataType::F32, DataType::F64) => {
+            self.builder.build_float_ext(
+                value.into_float_value(),
+                self.context.f64_type(),
+                "cast",
+            ).map_err(|err| err.to_string())?.as_basic_value_enum()
+        }
+
+        (DataType::F64, DataType::F32) => {
+            self.builder.build_float_trunc(
+                value.into_float_value(),
+                self.context.f32_type(),
+                "cast",
+            ).map_err(|err| err.to_string())?.as_basic_value_enum()
+        }
+
+        // Same type
+        (from, to) if from == to => value,
+
+        _ => return Err(format!(
+            "Unsupported codegen cast: {} to {}",
+            from_type.to_str(),
+            to_type.to_str()
+        )),
+    };
+
+    Ok(result)
+}
 }
 
 impl<'ctx> CodeGen<'ctx> {

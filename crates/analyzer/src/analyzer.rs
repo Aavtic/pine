@@ -880,7 +880,54 @@ impl Analyzer {
                 self.loop_nest_level -= 1;
 
                 expr.ty = DataType::Unit;
-            }
+            },
+
+            Expr::Cast {expr: inner, target_type} => {
+                self.typecheck_expr(inner, env)?;
+
+                let from_type = inner.ty.clone();
+                let to_type   = target_type.clone();
+
+                let can_cast = self.can_cast(&from_type, &to_type);
+
+                match can_cast {
+                    CastResult::Safe => {
+                        //
+                        // It is safe to change the type.
+                        //
+                    },
+
+                    CastResult::LossyPrecision => {
+                        self.add_warning(
+                            format!("Possible lossy precision when casting from {} to {} type.",
+                                from_type.to_str(),
+                                to_type.to_str())
+                        );
+                    }
+
+                    CastResult::PossibleOverflow => {
+                        self.add_warning(
+                            format!("Possible overflow when casting from {} to {} type.",
+                                from_type.to_str(),
+                                to_type.to_str())
+                        );
+                    }
+
+                    CastResult::Invalid => {
+                        return Err(format!(
+                            "Cannot cast type {} to {}", from_type.to_str(), to_type.to_str())
+                                    .create_error()
+                                    .add_line(69)
+                                    .add_column(69)
+                                    .add_file_name(&self.module_name)
+                                    .add_package_name(&self.package_name)
+                                    .clone()
+                        );
+                    }
+                }
+
+                expr.ty = to_type;
+            },
         }
         Ok(())
     }
