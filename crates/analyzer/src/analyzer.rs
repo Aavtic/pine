@@ -1,9 +1,13 @@
 use ast::Statement;
 use ast::types::DataType;
 use ast::{BinaryOp, Expr, Imports, Literal, Namespace, TypeEnv, UnaryOp};
-use errors::errors::{ErrorMsg, ErrorCreation, IntoError};
+use errors::errors::{ErrorMsg, ErrorCreation, IntoError, WarningMsg};
 
 use std::collections::HashMap;
+
+
+use crate::analyzer_types::CastResult;
+
 
 pub const INBUILT_FUNCTIONS: [&str; 2] = ["print", "println"];
 
@@ -19,6 +23,9 @@ pub struct Analyzer {
 
     module_name: String,
     package_name: String,
+
+
+    warnings: Vec<WarningMsg>,
 }
 
 impl Analyzer {
@@ -30,6 +37,8 @@ impl Analyzer {
 
             module_name: "Unknown".into(),
             package_name: "Unknown".into(),
+            
+            warnings: Vec::new(),
         };
     }
 
@@ -871,7 +880,54 @@ impl Analyzer {
                 self.loop_nest_level -= 1;
 
                 expr.ty = DataType::Unit;
-            }
+            },
+
+            Expr::Cast {expr: inner, target_type} => {
+                self.typecheck_expr(inner, env)?;
+
+                let from_type = inner.ty.clone();
+                let to_type   = target_type.clone();
+
+                let can_cast = self.can_cast(&from_type, &to_type);
+
+                match can_cast {
+                    CastResult::Safe => {
+                        //
+                        // It is safe to change the type.
+                        //
+                    },
+
+                    CastResult::LossyPrecision => {
+                        self.add_warning(
+                            format!("Possible lossy precision when casting from {} to {} type.",
+                                from_type.to_str(),
+                                to_type.to_str())
+                        );
+                    }
+
+                    CastResult::PossibleOverflow => {
+                        self.add_warning(
+                            format!("Possible overflow when casting from {} to {} type.",
+                                from_type.to_str(),
+                                to_type.to_str())
+                        );
+                    }
+
+                    CastResult::Invalid => {
+                        return Err(format!(
+                            "Cannot cast type {} to {}", from_type.to_str(), to_type.to_str())
+                                    .create_error()
+                                    .add_line(69)
+                                    .add_column(69)
+                                    .add_file_name(&self.module_name)
+                                    .add_package_name(&self.package_name)
+                                    .clone()
+                        );
+                    }
+                }
+
+                expr.ty = to_type;
+            },
         }
         Ok(())
     }
@@ -885,7 +941,91 @@ impl Analyzer {
     fn get_exports(&self) -> TypeEnv {
         self.exports.clone()
     }
+
+    fn can_cast(&self, from_type: &DataType, to_type: &DataType) -> CastResult {
+        match (from_type, to_type) {
+            // possible with no issues
+            (DataType::I32, 
+                            DataType::I64 | 
+                            DataType::U32 |
+                            DataType::F64 | 
+                            DataType::U64)  =>  CastResult::Safe,
+
+            (DataType::U32, 
+                            DataType::I64 |
+                            DataType::F64 |
+                            DataType::U64)  =>  CastResult::Safe,
+                
+
+            (DataType::I64, 
+                            DataType::F64 |
+                            DataType::U64)  =>  CastResult::Safe,
+
+            (DataType::F32, 
+                            DataType::I64 |
+                            DataType::F64 |
+                            DataType::U64)  =>  CastResult::Safe,
+
+            (DataType::F64, 
+                            DataType::I64 |
+                            DataType::U64)  =>  CastResult::Safe,
+
+            // possible with data loss
+
+            (DataType::I64, 
+                            DataType::I32 |
+                            DataType::F32)  => CastResult::LossyPrecision,
+
+            (DataType::U32, 
+                            DataType::I32 |
+                            DataType::F32)  => CastResult::PossibleOverflow,
+
+            (DataType::I32, DataType::F32) => CastResult::PossibleOverflow,
+
+
+            (DataType::F64, 
+                            DataType::I32 |
+                            DataType::F32)  => CastResult::PossibleOverflow,
+            
+
+            // Same data types
+
+            (DataType::I32, DataType::I32)  =>  CastResult::Safe,
+            (DataType::F32, DataType::F32)  =>  CastResult::Safe,
+            (DataType::I64, DataType::I64)  =>  CastResult::Safe,
+            (DataType::F64, DataType::F64)  =>  CastResult::Safe,
+
+            _ =>  CastResult::Invalid 
+        }
+    }
+
+    fn add_warning(&mut self, warning_message: String) {
+        self.warnings.push(
+            WarningMsg {
+                file_name: self.module_name.clone(),
+                package_name: self.package_name.clone(),
+
+                message: warning_message,
+
+                line_no: 69,
+                column_no: 69,
+            }
+        );
+    }
+
+    pub fn print_warnings(&mut self) {
+        for warning in &self.warnings {
+            println!("Warning: {}\nOn: module:{}:{}:{} package: {}", 
+                warning.message,
+                warning.file_name,
+                warning.line_no,
+                warning.column_no,
+                warning.package_name,
+            );
+        }
+    }
 }
+
 
 fn is_built_in(name: String) -> bool {
     if DataType::is_inbuilt_type(&name) {

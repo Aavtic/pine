@@ -335,6 +335,7 @@ fn compile_program(file: PathBuf) {
         eprintln!("Type Check failed due to:\n{}", err);
         return;
     }
+    analyzer.print_warnings();
 
     let module_name = file.file_stem().unwrap().to_str().unwrap().to_string();
 

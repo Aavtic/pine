@@ -412,6 +412,11 @@ pub enum Expr {
         condition: Box<TypedExpr>,
         body: Vec<Statement>,
     },
+
+    Cast {
+        expr: Box<TypedExpr>,
+        target_type: DataType,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -559,6 +564,7 @@ impl Expr {
             Expr::MethodCall{..} =>             "Method call",
             Expr::If{..} =>                     "if",
             Expr::While{..} =>                  "while",
+            Expr::Cast {..} =>                  "as",
         }
     }
 }

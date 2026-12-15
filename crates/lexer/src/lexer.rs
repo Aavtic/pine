@@ -65,6 +65,7 @@ pub enum TokenType {
     Continue,
     Return,
     Alien,
+    As,
 
     EOF, // Marks the end of token stream
 }
@@ -256,6 +257,7 @@ impl Tokenizer {
             "return" => self.add_token(TokenType::Return, None),
             "alien" => self.add_token(TokenType::Alien, None),
             "None" => self.add_token(TokenType::None, None),
+            "as" => self.add_token(TokenType::As, None),
 
             // Identifiers
             _ => self.add_token(TokenType::Identifier, None),

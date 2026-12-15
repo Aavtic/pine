@@ -89,3 +89,21 @@ impl ErrorCreation for ErrorMsg {
         return self;
     }
 }
+
+
+#[derive(Debug, Clone)]
+pub struct WarningMsg {
+    pub file_name: String,
+    pub package_name: String,
+
+    pub message: String,
+    pub line_no: usize,
+    pub column_no: usize,
+}
+
+impl fmt::Display for WarningMsg {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, r#"Warning {}
+at {}:{}:{} in package: {}"#, self.message, self.file_name, self.line_no, self.column_no, self.package_name)
+    }
+}
