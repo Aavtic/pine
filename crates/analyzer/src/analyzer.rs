@@ -990,6 +990,8 @@ impl Analyzer {
             (DataType::F64, 
                             DataType::I32 |
                             DataType::F32)  => CastResult::PossibleOverflow,
+
+            (DataType::F32, DataType::I32) => CastResult::PossibleOverflow,
             
 
             // Same data types
