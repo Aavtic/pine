@@ -504,7 +504,11 @@ impl Analyzer {
                 match op {
                     UnaryOp::Minus => {
                         // Modify for other types
-                        if inner.ty != DataType::I32 {
+                        if inner.ty != DataType::I32
+                            && inner.ty != DataType::I64
+                            && inner.ty != DataType::F32
+                            && inner.ty != DataType::F64
+                        {
                             return Err(format!("Cannot negate non-integer type: {}",inner.ty.to_str())
                                 .create_error()
                                 .add_line(69)
@@ -514,7 +518,7 @@ impl Analyzer {
                                 .clone()
                             );
                         }
-                        expr.ty = DataType::I32;
+                        expr.ty = inner.ty.clone();
                     }
                     UnaryOp::Bang => {
                         if inner.ty != DataType::Boolean {
