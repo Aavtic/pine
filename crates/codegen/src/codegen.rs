@@ -495,6 +495,7 @@ impl<'ctx> CodeGen<'ctx> {
             }
 
             Expr::Unary { op, right } => {
+                let expr_ty = right.ty.clone();
                 let val = self.compile_expression(right.expr, Some(right.ty))?
                     .ok_or_else(|| "Expected value found Unit")?;
 
@@ -507,11 +508,23 @@ impl<'ctx> CodeGen<'ctx> {
                             .as_basic_value_enum()));
                     }
                     ast::UnaryOp::Minus => {
-                        return Ok(Some(self
-                            .builder
-                            .build_int_neg(val.into_int_value(), "neg")
-                            .unwrap()
-                            .as_basic_value_enum()));
+                        match expr_ty {
+                            DataType::I32 | DataType::I64 | DataType::U32 | DataType::U64 => {
+                                return Ok(Some(self
+                                        .builder
+                                        .build_int_neg(val.into_int_value(), "neg")
+                                        .unwrap()
+                                        .as_basic_value_enum()));
+                            },
+                            DataType::F32 | DataType::F64 => {
+                                return Ok(Some(self
+                                        .builder
+                                        .build_float_neg(val.into_float_value(), "neg")
+                                        .unwrap()
+                                        .as_basic_value_enum()));
+                            },
+                            _ => Err(format!("Invalid datatype to negate {}", expr_ty.to_str()))
+                        }
                     }
                 }
             }
@@ -1918,6 +1931,16 @@ pub fn change_to_llvm_type(
             ).map_err(|err| err.to_string())?.as_basic_value_enum()
         }
 
+        (DataType::F32, DataType::I32) => {
+            self.builder.build_float_to_signed_int(
+                value.into_float_value(),
+                self.context.i32_type(),
+                "cast",
+            )
+            .map_err(|err| err.to_string())?
+            .as_basic_value_enum()
+        }
+
         (DataType::F64, DataType::F32) => {
             self.builder.build_float_trunc(
                 value.into_float_value(),
@@ -1930,7 +1953,7 @@ pub fn change_to_llvm_type(
         (from, to) if from == to => value,
 
         _ => return Err(format!(
-            "Unsupported codegen cast: {} to {}",
+            "Unsupported cast: {} to {}",
             from_type.to_str(),
             to_type.to_str()
         )),
