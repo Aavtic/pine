@@ -1030,6 +1030,10 @@ impl Analyzer {
             );
         }
     }
+
+    pub fn get_all_warnings(&self) -> Vec<WarningMsg> {
+        return self.warnings.clone();
+    }
 }
 
 
