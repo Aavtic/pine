@@ -1,36 +1,13 @@
 use ast::DataType;
+use errors::errors::{ParseError, ErrorInfo};
 //use ast::ast;
 use config::{constants, stdlib};
 use lexer::lexer::{Object, Token, TokenType};
 use package_info::PackageInfo;
 use std::collections::HashSet;
 
-use std::fmt;
 use std::path::PathBuf;
 use utils::handle_reading_file;
-
-#[derive(Debug, Clone)]
-#[allow(unused)]
-pub enum ParseError {
-    ParseError(String, usize, usize, PathBuf),
-    UnexpectedToken(String, usize, usize, PathBuf),
-}
-impl fmt::Display for ParseError {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        match self {
-            // TODO:
-            // Add filename for better error messages
-            ParseError::ParseError(error, line, col, file_name) => {
-                write!(f, "SyntaxError: {}\nAt {}:{}:{}", error, file_name.to_str().unwrap(), line, col)
-            }
-
-            ParseError::UnexpectedToken(error, line, col, file_name) => {
-                write!(f, "ParseError: {}\nAt {}:{}:{}", error, file_name.to_str().unwrap(), line, col, )
-            }
-        }
-    }
-}
-impl std::error::Error for ParseError {}
 
 macro_rules! matches_token {
     ($obj:expr, $($variant:expr),+ $(,)?) => {{
@@ -101,8 +78,7 @@ impl Parser {
         
         // todo: return Vec<ParseError>
         if self.contains_parse_error {
-            eprintln!("Error, Could not parse program due to: {:#?}", self.errors);
-            panic!()
+            return Err(ParseError::ContainsParseErrors)
         }
 
         //add to compilation_unit
@@ -175,7 +151,7 @@ impl Parser {
                 Ok(vardecl) => return Some(ast::Statement::VariableDeclaration(vardecl)),
                 Err(err) => {
                     self._report_error(err);
-                    self.print_current_error();
+                    //self.print_current_error();
                     self.synchronize();
                     return None;
                 }
@@ -187,7 +163,7 @@ impl Parser {
                 Ok(func_def) => return Some(ast::Statement::FunctionDefinition(func_def)),
                 Err(err) => {
                     self._report_error(err);
-                    self.print_current_error();
+                    //self.print_current_error();
                     self.synchronize();
                     return None;
                 }
@@ -199,7 +175,7 @@ impl Parser {
                 Ok(import_stmt) => return Some(ast::Statement::Import(import_stmt)),
                 Err(err) => {
                     self._report_error(err);
-                    self.print_current_error();
+                    //self.print_current_error();
                     self.synchronize();
                     return None;
                 }
@@ -211,7 +187,7 @@ impl Parser {
                 Ok(ret_stmt) => return Some(ast::Statement::Return(ret_stmt)),
                 Err(err) => {
                     self._report_error(err);
-                    self.print_current_error();
+                    //self.print_current_error();
                     self.synchronize();
                     return None;
                 }
@@ -223,7 +199,7 @@ impl Parser {
                 Ok(break_stmt) => return Some(ast::Statement::Break(break_stmt)),
                 Err(err) => {
                     self._report_error(err);
-                    self.print_current_error();
+                    //self.print_current_error();
                     self.synchronize();
                     return None;
                 }
@@ -235,7 +211,7 @@ impl Parser {
                 Ok(cont_stmt) => return Some(ast::Statement::Continue(cont_stmt)),
                 Err(err) => {
                     self._report_error(err);
-                    self.print_current_error();
+                    //self.print_current_error();
                     self.synchronize();
                     return None;
                 }
@@ -247,7 +223,7 @@ impl Parser {
                 Ok(aliendef) => return Some(ast::Statement::AlienDefinition(aliendef)),
                 Err(err) => {
                     self._report_error(err);
-                    self.print_current_error();
+                    //self.print_current_error();
                     self.synchronize();
                     return None;
                 }
@@ -263,7 +239,7 @@ impl Parser {
                     Ok(assign) => return Some(ast::Statement::Assignment(assign)),
                     Err(err) => {
                         self._report_error(err);
-                        self.print_current_error();
+                        //self.print_current_error();
                         self.synchronize();
                         return None;
                     }
@@ -284,7 +260,7 @@ impl Parser {
             self.peek().column,
             self.current_file.clone(),
         ));
-        self.print_current_error();
+        //self.print_current_error();
         self.synchronize();
 
         None
@@ -358,16 +334,15 @@ impl Parser {
 
             if fn_name.lexeme == "main" {
                 if return_type != DataType::I32 {
-                    return Err(ParseError::ParseError(
-                        format!(
+                    return Err(ParseError::ParseError(ErrorInfo{
+                        message: format!(
                             "main function should only return i32, found {}",
                             return_type.to_str()
                         ),
-                        return_type_tok.line,
-                        return_type_tok.column,
-                        self.current_file.clone(),
-
-                    ));
+                        line: return_type_tok.line,
+                        column: return_type_tok.column,
+                        file: self.current_file.clone(),
+                    }));
                 }
             }
         }
@@ -989,6 +964,10 @@ impl Parser {
         println!("{}", error);
     }
 
+    pub fn get_all_errors(&self) -> Vec<ParseError> {
+        self.errors.clone()
+    }
+
     fn throw(&self) -> ParseError {
         //if self.errors.len() == 0 {
         //    return;
@@ -1013,7 +992,12 @@ impl Parser {
         }
         let line = self.peek().line;
         let col = self.peek().column;
-        return Err(ParseError::ParseError(msg.to_string(), line, col, self.current_file.clone()));
+        return Err(ParseError::ParseError(ErrorInfo{
+            message: msg.to_string(),
+            line: line,
+            column: col,
+            file: self.current_file.clone()}),
+        );
     }
 
     fn advance(&mut self) -> Token {
@@ -1103,13 +1087,15 @@ impl Parser {
         // error out
 
         Err(ParseError::ParseError(
-            format!(
-                "Could not find module: {}. Not part of standard library or present in current directory",
-                name
-            ),
-            69,
-            69,
-            self.current_file.clone(),
+                ErrorInfo{
+                    message: format!(
+                        "Could not find module: {}. Not part of standard library or present in current directory",
+                        name
+                    ),
+                    line: 69,
+                    column: 69,
+                    file: self.current_file.clone()
+            }
         ))
     }
 
@@ -1134,24 +1120,24 @@ impl Parser {
             let module_fetch = user_package_info.get_module(namespaces.clone());
 
             if module_fetch.is_none() {  
-                return Err(ParseError::ParseError(
-                    format!("Could not find module: {:?}", namespaces.join("/")),
-                    69,
-                    69,
-                    self.current_file.clone(),
-                ));
+                return Err(ParseError::ParseError(ErrorInfo{
+                    message: format!("Could not find module: {:?}", namespaces.join("/")),
+                    line: 69,
+                    column: 69,
+                    file: self.current_file.clone(),
+                }));
             }
 
             return Ok(module_fetch.unwrap().module_source_files);
 
         } else {
 
-            Err(ParseError::ParseError(
-                format!("Could not find module: {:?}", namespace_root),
-                69,
-                69,
-                self.current_file.clone(),
-            ))
+            Err(ParseError::ParseError(ErrorInfo{
+                message: format!("Could not find module: {:?}", namespace_root),
+                line: 69,
+                column: 69,
+                file: self.current_file.clone(),
+            }))
         }
     }
 

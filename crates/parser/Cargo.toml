@@ -9,3 +9,4 @@ ast = { path = "../../crates/ast" }
 package_info = { path = "../../crates/package_info" }
 utils = { path = "../../crates/utils" }
 config = { path = "../../crates/config" }
+errors = { path = "../../crates/errors" }
