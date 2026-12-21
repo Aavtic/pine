@@ -1,4 +1,5 @@
 use std::fs;
+use std::env;
 use std::fs::OpenOptions;
 use std::path::PathBuf;
 use std::io;
@@ -9,7 +10,6 @@ use config::constants;
 pub fn read_from_file(file_name: &PathBuf) -> Result<String, std::io::Error> {
     fs::read_to_string(file_name)
 }
-
 pub fn get_file_ptr(file_name: PathBuf) -> io::Result<fs::File> {
     fs::File::create(file_name.clone()).unwrap();
     OpenOptions::new()
@@ -111,4 +111,16 @@ pub fn handle_reading_file(source: &PathBuf) -> String {
             panic!("ERROR: Could not open file: {} due to: {}", source.to_str().unwrap(), e);
         }
     }
+}
+
+
+// return incoming pathbuf if conversion to relative pathbuf fails
+pub fn get_file_relative_path(file: PathBuf) -> PathBuf {
+    let Ok(current_dir) = env::current_dir() else {
+        return file;
+    };
+
+    file.strip_prefix(current_dir)
+        .map(PathBuf::from)
+        .unwrap_or(file)
 }

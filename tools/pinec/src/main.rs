@@ -9,6 +9,8 @@ use analyzer::analyzer::Analyzer;
 use codegen::codegen::{CodeGen, CodeGenModules};
 use linker::linker;
 use package_info::PackageInfo;
+use errors::print_errors::{print_error, DisplayError};
+
 
 use utils::handle_reading_file;
 
@@ -320,22 +322,37 @@ fn compile_program(file: PathBuf) {
 
     let mut parser = Parser::new(tokens, parent);
     let namespace = vec!["main".into()];
-    parser
-        .parse(PROJECT_ROOT, namespace.clone(), true, &mut package_info)
-        .unwrap_or_else(|err| {
-            eprintln!("Couldn't parse the program due to: \n{}", err);
-            return;
-        });
+    let parser_err = parser
+        .parse(PROJECT_ROOT, namespace.clone(), true, &mut package_info).err();
+
+    if let Some(err) = parser_err {
+        for error in parser.get_all_errors() {
+            print_error(DisplayError::from(error));
+        }
+        print_error(DisplayError::from(err));
+        return 
+    }
 
     //let mut ast = parser.get_compilation_unit().get_module("main").unwrap().ast.clone();
     let mut compilation_unit = parser.get_compilation_unit().clone();
 
     let mut analyzer = Analyzer::new();
     if let Err(err) = analyzer.start_analysis(&mut compilation_unit) {
-        eprintln!("Type Check failed due to:\n{}", err);
+        // print the warnings and the error if any
+        let warnings = analyzer.get_all_warnings();
+        for warning in warnings {
+            print_error(DisplayError::from(warning));
+        }
+        print_error(DisplayError::from(err));
         return;
     }
-    analyzer.print_warnings();
+
+    // todo: abstract this away for good
+    // print the warnings
+    let warnings = analyzer.get_all_warnings();
+    for warning in warnings {
+        print_error(DisplayError::from(warning));
+    }
 
     let module_name = file.file_stem().unwrap().to_str().unwrap().to_string();
 
