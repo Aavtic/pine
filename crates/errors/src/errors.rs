@@ -1,4 +1,5 @@
 use std::fmt;
+use std::time::Duration;
 
 use std::path::PathBuf;
 
@@ -32,6 +33,26 @@ impl From<WarningMsg> for AnalyzerError {
     fn from(wmsg: WarningMsg) -> AnalyzerError {
         return AnalyzerError::WarningMessage(wmsg);
     }
+}
+
+#[derive(Debug, Clone)]
+pub enum CompilationMessage {
+    Error(CompilationError),
+    Message(CompilationMsg)
+}
+
+type ModuleName = String;
+
+#[derive(Debug, Clone)]
+pub enum CompilationMsg {
+    CompilationStage(ModuleName), // track Compiling module...
+    BuildingStage(ModuleName),     // Building module...
+    Done(Duration),                     // How much time the compilation process took Done in 12ms
+}
+
+#[derive(Debug, Clone)]
+pub struct CompilationError {
+    pub error: ErrorMsg,
 }
 
 #[derive(Debug, Clone)]
