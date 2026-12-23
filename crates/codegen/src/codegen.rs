@@ -1,8 +1,10 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use crate::{function::Function, variable::Variable};
 
 use analyzer::analyzer::INBUILT_FUNCTIONS;
+use errors::errors::{CompilationError, ErrorMsg};
 
 pub const INBUILT_FUNCTIONS_TO_ABI: [&str; 2] = ["pine_print", "pine_println"];
 
@@ -54,7 +56,7 @@ impl<'ctx> CodeGenModules<'ctx> {
         ctx: &'ctx Context,
         compilation_unit: ast::CompilationUnit,
         _parallel_compilation: bool,
-    ) -> Result<Vec<(String, Module<'ctx>, NamespaceType)>, String> {
+    ) -> Result<Vec<(String, Module<'ctx>, NamespaceType)>, CompilationError> {
         let mut modules = Vec::new();
         let mut root_path = Vec::new();
 
@@ -72,7 +74,7 @@ impl<'ctx> CodeGenModules<'ctx> {
         namespace: ast::Namespace,
         namespace_path: &mut NamespaceType,
         modules: &mut Vec<(String, Module<'ctx>, NamespaceType)>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompilationError> {
         // collect all exports of each module in the namespace
 
         let namespace_modules_export = namespace.get_all_modules().into_iter()
@@ -80,7 +82,7 @@ impl<'ctx> CodeGenModules<'ctx> {
 
         // compile the root modules
         for module in namespace.get_all_modules() {
-            let mut codegen = CodeGen::new(&ctx, &get_module_name_from_file(&module.name), namespace_path);
+            let mut codegen = CodeGen::new(&ctx, &module.name, &get_module_name_from_file(&module.name), namespace_path);
             let ast = module.ast;
             let imports = module.imports;
             // Inject the exports of all modules other than current
@@ -116,6 +118,7 @@ impl<'ctx> CodeGenModules<'ctx> {
 pub struct CodeGen<'ctx> {
     context: &'ctx Context,
     builder: Builder<'ctx>,
+    file_path: PathBuf, // for reference to find what happened in which file
     module: Module<'ctx>,
 
     variables: HashMap<String, Variable<'ctx>>,
@@ -137,8 +140,9 @@ impl<'ctx> CodeGen<'ctx> {
         inkwell::context::Context::create()
     }
 
-    pub fn new(context: &'ctx Context, module_name: &str, namespace: &NamespaceType) -> Self {
+    pub fn new(context: &'ctx Context, file_path: &str, module_name: &str, namespace: &NamespaceType) -> Self {
         let module = context.create_module(module_name);
+        let file_path = PathBuf::from(file_path);
         let builder = context.create_builder();
 
         module.set_source_file_name(&format!("{}.alp", module_name));
@@ -165,6 +169,7 @@ impl<'ctx> CodeGen<'ctx> {
         Self {
             context,
             builder,
+            file_path,
             module,
             variables,
             functions,
@@ -182,7 +187,7 @@ impl<'ctx> CodeGen<'ctx> {
         imports: Imports,
 
         namespace_ast: Vec<Vec<Statement>>
-    ) -> Result<&Module<'ctx>, String> {
+    ) -> Result<&Module<'ctx>, CompilationError> {
         // Populate all the imports
         // To Only declare them, on demand
         self.imports = imports;
@@ -262,7 +267,7 @@ impl<'ctx> CodeGen<'ctx> {
         &mut self,
         statement: &Statement,
         prefix: Option<String>,
-    ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+    ) -> Result<Option<BasicValueEnum<'ctx>>, CompilationError> {
         match statement {
             Statement::FunctionDefinition(fndef) => {
                 let fn_name = fndef.fn_name.clone();
@@ -275,13 +280,17 @@ impl<'ctx> CodeGen<'ctx> {
                             &self.namespace,
                             &fn_name.lexeme,
                     ).eq("main");
+                // todo: 
+                // to support for functions inside a function
+                // when the following statement errors out, check if this 
+                // definition is inside a funciton so it can be defined on demand
                 let function = self
                     .get_function(&self.heirarchial_fn_name(
                             &self.namespace,
                             &fn_name.lexeme,
                     ))
                     .cloned()
-                    .ok_or_else(|| format!("Function {} is not declared", fn_name.lexeme))?;
+                    .ok_or_else(||  self.compilation_error(format!("Function {} is not declared", fn_name.lexeme)))?;
 
                 // Create entry block
                 let entry = self.context.append_basic_block(function.value, "entry");
@@ -333,12 +342,12 @@ impl<'ctx> CodeGen<'ctx> {
                             let actual = self.get_basic_type(expected.clone());
 
                             if last_value_type.get_type() != actual {
-                                return Err(format!(
+                                return Err(self.compilation_error(format!(
                                     "Return type mismatch: expected {:?}, found {:?} in funciton: {}",
                                     expected,
                                     last_value_type.get_type(),
                                     fndef.fn_name.lexeme
-                                ));
+                                )));
                             }
                             self.builder.build_return(Some(&last_value_type)).unwrap();
                         },
@@ -346,11 +355,11 @@ impl<'ctx> CodeGen<'ctx> {
                             // Main function is handled separately by automatically
                             // returning 0 if nothing is specified
                             if !is_main_function {
-                                return Err(format!(
+                                return Err(self.compilation_error(format!(
                                         "{} Function must return a value of type {:?}",
                                         fndef.fn_name.lexeme,
                                         expected
-                                ));
+                                )));
                             }
                         }
                     }
@@ -361,7 +370,7 @@ impl<'ctx> CodeGen<'ctx> {
             Statement::VariableDeclaration(vardecl) => {
                 let expr = vardecl.clone().value;
                 let val = self.compile_expression(expr.expr, vardecl.data_type.clone())?
-                    .ok_or_else(|| format!("Expected value found Unit in variable: {}", vardecl.name))?;
+                    .ok_or_else(|| self.compilation_error(format!("Expected value found Unit in variable: {}", vardecl.name)))?;
 
                 if let Some(variable) = self.variables.get(&vardecl.name) {
                     self.builder.build_store(variable.ptr, val).unwrap();
@@ -372,7 +381,7 @@ impl<'ctx> CodeGen<'ctx> {
                         &current_fn.value,
                         &vardecl.name,
                         &datatype,
-                    )?;
+                    ).map_err(|err| self.compilation_error(err))?;
                     self.builder.build_store(alloca.0, val).unwrap();
                     self.variables.insert(
                         vardecl.name.clone(),
@@ -409,7 +418,7 @@ impl<'ctx> CodeGen<'ctx> {
                         .compile_expression(
                             assign.value.expr.clone(),
                             Some(variable.datatype.clone()),
-                        )?.ok_or_else(|| "Expected value, found Unit")?;
+                        )?.ok_or_else(|| self.compilation_error("Expected value, found Unit".into()))?;
 
                     self.builder
                         .build_store(variable.ptr, compiled_value)
@@ -428,16 +437,16 @@ impl<'ctx> CodeGen<'ctx> {
                 let ret_ty = self.current_fn.as_ref().unwrap().datatype.clone();
                 if let Some(expr) = &ret_stmt.value {
                     let value = self.compile_expression(expr.expr.clone(), Some(ret_ty))?
-                        .ok_or_else(|| "Expected value found Unit")?;
+                        .ok_or_else(|| self.compilation_error("Expected value found Unit".into()))?;
                     self.builder.build_return(Some(&value)).unwrap();
                     return Ok(None);
                 } else {
                     let function = self.current_fn.clone().unwrap();
                     if function.datatype != DataType::Void {
-                        return Err(format!(
+                        return Err(self.compilation_error(format!(
                             "Return value expected. Expected: {}",
                             function.datatype.to_str()
-                        ));
+                        )));
                     }
                     self.builder.build_return(None).unwrap();
 
@@ -472,7 +481,7 @@ impl<'ctx> CodeGen<'ctx> {
         &mut self,
         expression: Expr,
         expected: Option<DataType>,
-    ) -> Result<Option<BasicValueEnum<'ctx>>, String> { // It is Option<BasicValueEnum because None
+    ) -> Result<Option<BasicValueEnum<'ctx>>, CompilationError> { // It is Option<BasicValueEnum because None
                                                         // represents Unit type which can't be
                                                         // represented in llvm>
         // Todo : Check expected
@@ -483,7 +492,7 @@ impl<'ctx> CodeGen<'ctx> {
                 let variable = self
                     .variables
                     .get(&name)
-                    .ok_or_else(|| format!("Undefined variable {}", name))?;
+                    .ok_or_else(|| self.compilation_error(format!("Undefined variable {}", name)))?;
                 let val = self
                     .builder
                     .build_load(variable.llvm_type, variable.ptr, &name)
@@ -497,7 +506,7 @@ impl<'ctx> CodeGen<'ctx> {
             Expr::Unary { op, right } => {
                 let expr_ty = right.ty.clone();
                 let val = self.compile_expression(right.expr, Some(right.ty))?
-                    .ok_or_else(|| "Expected value found Unit")?;
+                    .ok_or_else(|| self.compilation_error("Expected value found Unit".into()))?;
 
                 match op {
                     ast::UnaryOp::Bang => {
@@ -523,7 +532,7 @@ impl<'ctx> CodeGen<'ctx> {
                                         .unwrap()
                                         .as_basic_value_enum()));
                             },
-                            _ => Err(format!("Invalid datatype to negate {}", expr_ty.to_str()))
+                            _ => Err(self.compilation_error(format!("Invalid datatype to negate {}", expr_ty.to_str())))
                         }
                     }
                 }
@@ -544,8 +553,9 @@ impl<'ctx> CodeGen<'ctx> {
                     BinaryOp::Plus => {
                         return Ok(match ty {
                             DataType::I32 => Some(self
+                                // implement this for all the following expects
                                 .builder
-                                .build_int_add(l.expect("Expected value, found Unit").into_int_value(), r.expect("Expected value, found Unit").into_int_value(), "add")
+                                .build_int_add(l.ok_or_else(|| self.compilation_error("Expected value, found Unit".into()))?.into_int_value(), r.ok_or_else(|| self.compilation_error("Expected value, found Unit".into()))?.into_int_value(), "add")
                                 .unwrap()
                                 .as_basic_value_enum()),
                             DataType::I64 => Some(self
@@ -1503,7 +1513,7 @@ impl<'ctx> CodeGen<'ctx> {
                                 &self.heirarchial_fn_name(&self.namespace, &name),
                             )
                             .cloned()
-                            .ok_or_else(|| format!("Undefined function: {}", name))?
+                            .ok_or_else(|| self.compilation_error(format!("Undefined function: {}", name)))?
                             .value
                     }
                 };
@@ -1535,15 +1545,15 @@ impl<'ctx> CodeGen<'ctx> {
                 let module_name = call_namespace.first().unwrap().clone();
                 let name = call_namespace.last().unwrap().clone();
                 if self.imports.get(&module_name).is_none() {
-                    return Err(format!("Could not find {} in this scope.", module_name));
+                    return Err(self.compilation_error(format!("Could not find {} in this scope.", module_name)));
                 }
 
                 let module_namespace = self.imports.get(&module_name).unwrap();
                 let func_type = if module_namespace.get_import(&name).is_none() {
-                    return Err(format!(
+                    return Err(self.compilation_error(format!(
                         "Could not find {} in this {}'s scope.",
                         name, module_name
-                    ));
+                    )));
                 } else {
                     module_namespace.get_import(&name).unwrap().clone()
                 };
@@ -1571,7 +1581,7 @@ impl<'ctx> CodeGen<'ctx> {
                                 &ret_type,
                                 // I don't think there can be ffi methods
                                 false,
-                            )?
+                            ).map_err(|err| self.compilation_error(err))?
                         };
 
                     let arg_values: Vec<BasicMetadataValueEnum> = args
@@ -1593,7 +1603,7 @@ impl<'ctx> CodeGen<'ctx> {
                         .map(|value| value.as_basic_value_enum()))
 
                 } else {
-                    return Err(format!("Trying to call a non function type: {}", name));
+                    return Err(self.compilation_error(format!("Trying to call a non function type: {}", name)));
                 }
             }
 
@@ -1792,9 +1802,9 @@ impl<'ctx> CodeGen<'ctx> {
             Expr::Cast{expr: inner, target_type}=> {
                 let from_type = inner.ty;
                 let value = self.compile_expression(inner.expr, Some(from_type.clone()))?
-                    .ok_or("Expected value, found Unit")?;
+                    .ok_or(self.compilation_error("Expected value, found Unit".into()))?;
 
-                let result = self.change_to_llvm_type(from_type, target_type, value)?;
+                let result = self.change_to_llvm_type(from_type, target_type, value).map_err(|err| self.compilation_error(err))?;
 
                 Ok(Some(result))
             },
@@ -1805,7 +1815,7 @@ impl<'ctx> CodeGen<'ctx> {
         &mut self,
         lit: Literal,
         expected: Option<DataType>,
-    ) -> Result<BasicValueEnum<'ctx>, String> {
+    ) -> Result<BasicValueEnum<'ctx>, CompilationError> {
         match lit {
             Literal::Number(n) => {
                 let ty = expected.unwrap_or(DataType::I32);
@@ -1823,7 +1833,7 @@ impl<'ctx> CodeGen<'ctx> {
                     DataType::U64 => Ok(self.context.i64_type()
                         .const_int(n as u64, false).into()),
 
-                    _ => Err(format!("Invalid integer literal type: {}", ty.to_str())),
+                    _ => Err(self.compilation_error(format!("Invalid integer literal type: {}", ty.to_str()))),
                 }
 
             }
@@ -1880,87 +1890,86 @@ impl<'ctx> CodeGen<'ctx> {
 
 
 impl<'ctx> CodeGen<'ctx> {
+    pub fn change_to_llvm_type(
+        &mut self,
+        from_type: DataType,
+        to_type: DataType,
+        value: BasicValueEnum<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let result = match (&from_type, &to_type) {
+            // Integer widening / narrowing
+            (DataType::I32, DataType::I64) => {
+                self.builder.build_int_s_extend(
+                    value.into_int_value(),
+                    self.context.i64_type(),
+                    "cast",
+                ).map_err(|err| err.to_string())?.as_basic_value_enum()
+            }
 
-pub fn change_to_llvm_type(
-    &mut self,
-    from_type: DataType,
-    to_type: DataType,
-    value: BasicValueEnum<'ctx>,
-) -> Result<BasicValueEnum<'ctx>, String> {
-    let result = match (&from_type, &to_type) {
-        // Integer widening / narrowing
-        (DataType::I32, DataType::I64) => {
-            self.builder.build_int_s_extend(
-                value.into_int_value(),
-                self.context.i64_type(),
-                "cast",
-            ).map_err(|err| err.to_string())?.as_basic_value_enum()
-        }
+            (DataType::I64, DataType::I32) => {
+                self.builder.build_int_truncate(
+                    value.into_int_value(),
+                    self.context.i32_type(),
+                    "cast",
+                ).map_err(|err| err.to_string())?.as_basic_value_enum()
+            }
 
-        (DataType::I64, DataType::I32) => {
-            self.builder.build_int_truncate(
-                value.into_int_value(),
-                self.context.i32_type(),
-                "cast",
-            ).map_err(|err| err.to_string())?.as_basic_value_enum()
-        }
+            // Integer to float
+            (DataType::I32, DataType::F32) => {
+                self.builder.build_signed_int_to_float(
+                    value.into_int_value(),
+                    self.context.f32_type(),
+                    "cast",
+                ).map_err(|err| err.to_string())?.as_basic_value_enum()
+            }
 
-        // Integer to float
-        (DataType::I32, DataType::F32) => {
-            self.builder.build_signed_int_to_float(
-                value.into_int_value(),
-                self.context.f32_type(),
-                "cast",
-            ).map_err(|err| err.to_string())?.as_basic_value_enum()
-        }
+            (DataType::I32, DataType::F64) => {
+                self.builder.build_signed_int_to_float(
+                    value.into_int_value(),
+                    self.context.f64_type(),
+                    "cast",
+                ).map_err(|err| err.to_string())?.as_basic_value_enum()
+            }
 
-        (DataType::I32, DataType::F64) => {
-            self.builder.build_signed_int_to_float(
-                value.into_int_value(),
-                self.context.f64_type(),
-                "cast",
-            ).map_err(|err| err.to_string())?.as_basic_value_enum()
-        }
+            // Float widening / narrowing
+            (DataType::F32, DataType::F64) => {
+                self.builder.build_float_ext(
+                    value.into_float_value(),
+                    self.context.f64_type(),
+                    "cast",
+                ).map_err(|err| err.to_string())?.as_basic_value_enum()
+            }
 
-        // Float widening / narrowing
-        (DataType::F32, DataType::F64) => {
-            self.builder.build_float_ext(
-                value.into_float_value(),
-                self.context.f64_type(),
-                "cast",
-            ).map_err(|err| err.to_string())?.as_basic_value_enum()
-        }
+            (DataType::F32, DataType::I32) => {
+                self.builder.build_float_to_signed_int(
+                    value.into_float_value(),
+                    self.context.i32_type(),
+                    "cast",
+                )
+                .map_err(|err| err.to_string())?
+                .as_basic_value_enum()
+            }
 
-        (DataType::F32, DataType::I32) => {
-            self.builder.build_float_to_signed_int(
-                value.into_float_value(),
-                self.context.i32_type(),
-                "cast",
-            )
-            .map_err(|err| err.to_string())?
-            .as_basic_value_enum()
-        }
+            (DataType::F64, DataType::F32) => {
+                self.builder.build_float_trunc(
+                    value.into_float_value(),
+                    self.context.f32_type(),
+                    "cast",
+                ).map_err(|err| err.to_string())?.as_basic_value_enum()
+            }
 
-        (DataType::F64, DataType::F32) => {
-            self.builder.build_float_trunc(
-                value.into_float_value(),
-                self.context.f32_type(),
-                "cast",
-            ).map_err(|err| err.to_string())?.as_basic_value_enum()
-        }
+            // Same type
+            (from, to) if from == to => value,
 
-        // Same type
-        (from, to) if from == to => value,
+            _ => return Err(format!(
+                "Unsupported cast: {} to {}",
+                from_type.to_str(),
+                to_type.to_str()
+            )),
+        };
 
-        _ => return Err(format!(
-            "Unsupported cast: {} to {}",
-            from_type.to_str(),
-            to_type.to_str()
-        )),
-    };
-
-    Ok(result)
-}
+        Ok(result)
+    }
 }
 
 impl<'ctx> CodeGen<'ctx> {
@@ -2180,6 +2189,20 @@ impl<'ctx> CodeGen<'ctx> {
             }
         }
         None
+    }
+}
+
+impl<'ctx> CodeGen<'ctx> {
+    fn compilation_error(&self, error_message: String) -> CompilationError {
+        CompilationError {
+            error: ErrorMsg {
+                file_name: self.file_path.to_str().unwrap().into(),
+                package_name: self.namespace.iter().last().unwrap().clone(),
+                message: error_message,
+                line_no: 69,
+                column_no: 69,
+            },
+        }
     }
 }
 
