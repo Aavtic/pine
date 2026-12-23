@@ -725,7 +725,7 @@ impl Analyzer {
                 if let DataType::Function { params, ret_type } = func_type {
                     if args.len() != params.len() {
                         return Err(format!(
-                            "Function {} expectes {} arguments, got {} arguments",
+                            "Function {} expectes {} argument(s), got {} argument(s)",
                             name,
                             params.len(),
                             args.len())
