@@ -1,5 +1,5 @@
-use clap::Parser as ClapParser;
 use std::path::PathBuf;
+use std::time::Instant;
 
 use clap::{Args, Subcommand};
 
@@ -9,8 +9,14 @@ use analyzer::analyzer::Analyzer;
 use codegen::codegen::{CodeGen, CodeGenModules};
 use linker::linker;
 use package_info::PackageInfo;
+use errors::print_errors::{print_error, DisplayError};
+use errors::errors::CompilationMsg;
 
 use utils::handle_reading_file;
+
+
+
+use clap::Parser as ClapParser;
 
 const PROJECT_ROOT: &str = "main";
 
@@ -306,6 +312,9 @@ fn print_tokens(file: PathBuf) {
 }
 
 fn compile_program(file: PathBuf) {
+    // get the start time of compilation process
+    let start = Instant::now();
+
     let source = handle_reading_file(&file);
     let tokens = lex(source.as_str());
     let parent = std::env::current_dir().unwrap();
@@ -320,22 +329,37 @@ fn compile_program(file: PathBuf) {
 
     let mut parser = Parser::new(tokens, parent);
     let namespace = vec!["main".into()];
-    parser
-        .parse(PROJECT_ROOT, namespace.clone(), true, &mut package_info)
-        .unwrap_or_else(|err| {
-            eprintln!("Couldn't parse the program due to: \n{}", err);
-            return;
-        });
+    let parser_err = parser
+        .parse(PROJECT_ROOT, namespace.clone(), true, &mut package_info).err();
+
+    if let Some(err) = parser_err {
+        for error in parser.get_all_errors() {
+            print_error(error);
+        }
+        print_error(err);
+        return 
+    }
 
     //let mut ast = parser.get_compilation_unit().get_module("main").unwrap().ast.clone();
     let mut compilation_unit = parser.get_compilation_unit().clone();
 
     let mut analyzer = Analyzer::new();
     if let Err(err) = analyzer.start_analysis(&mut compilation_unit) {
-        eprintln!("Type Check failed due to:\n{}", err);
+        // print the warnings and the error if any
+        let warnings = analyzer.get_all_warnings();
+        for warning in warnings {
+            print_error(warning);
+        }
+        print_error(err);
         return;
     }
-    analyzer.print_warnings();
+
+    // todo: abstract this away for good
+    // print the warnings
+    let warnings = analyzer.get_all_warnings();
+    for warning in warnings {
+        print_error(warning);
+    }
 
     let module_name = file.file_stem().unwrap().to_str().unwrap().to_string();
 
@@ -343,18 +367,21 @@ fn compile_program(file: PathBuf) {
     let mut codegen_mod = CodeGenModules::new();
     let modules =  codegen_mod.compile(&ctx, compilation_unit.clone(), false)
         .unwrap_or_else(|err| {
-            eprintln!("ERROR When compiling:");
-            panic!("{:?}", err);
+            print_error(err);
+            std::process::exit(1);
     });
 
     let mut object_files = Vec::new();
     for (module_name, module_ref, namespace) in modules {
-        println!("Compiling {}", module_name);
+        print_error(CompilationMsg::CompilationStage(module_name.clone()));
         let obj_file = linker::ObjectCompiler::compile_module(&module_ref, &module_name, file.parent().unwrap(), namespace);
         object_files.push(obj_file);
     }
-    println!("Building {}", module_name);
+    print_error(CompilationMsg::BuildingStage(module_name.clone()));
     linker::ObjectLinker::link(&module_name, object_files, linker::ObjectLinker::compile_runtime(&module_name)).unwrap();
+
+    let duration = start.elapsed();
+    print_error(CompilationMsg::Done(duration));
 }
 
 fn _print_tokens(tokens: Vec<Token>) {

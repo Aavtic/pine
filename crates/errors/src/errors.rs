@@ -1,13 +1,68 @@
 use std::fmt;
+use std::time::Duration;
+
+use std::path::PathBuf;
+
+//type ErrorMessage = String;
+//type ErrorLine    = usize;
+//type ErrorColumn  = usize;
+//type ErrorFile = PathBuf;
+//type ErrorInfo = (ErrorMessage, ErrorLine, ErrorColumn, ErrorFile);
+
+#[derive(Debug, Clone)]
+pub struct ErrorInfo {
+    pub message: String,
+    pub line: usize,
+    pub column: usize,
+    pub file: PathBuf,
+}
+
+#[derive(Clone, Debug)]
+pub enum AnalyzerError {
+    ErrorMessage(ErrorMsg),
+    WarningMessage(WarningMsg),
+}
+
+impl From<ErrorMsg> for AnalyzerError {
+    fn from(emsg: ErrorMsg) -> AnalyzerError {
+        return AnalyzerError::ErrorMessage(emsg)
+    }
+}
+
+impl From<WarningMsg> for AnalyzerError {
+    fn from(wmsg: WarningMsg) -> AnalyzerError {
+        return AnalyzerError::WarningMessage(wmsg);
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum CompilationMessage {
+    Error(CompilationError),
+    Message(CompilationMsg)
+}
+
+type ModuleName = String;
+
+#[derive(Debug, Clone)]
+pub enum CompilationMsg {
+    CompilationStage(ModuleName), // track Compiling module...
+    BuildingStage(ModuleName),     // Building module...
+    Done(Duration),                     // How much time the compilation process took Done in 12ms
+}
+
+#[derive(Debug, Clone)]
+pub struct CompilationError {
+    pub error: ErrorMsg,
+}
 
 #[derive(Debug, Clone)]
 pub struct ErrorMsg {
-    file_name: String,
-    package_name: String,
+    pub file_name: String,
+    pub package_name: String,
 
-    message: String,
-    line_no: usize,
-    column_no: usize,
+    pub message: String,
+    pub line_no: usize,
+    pub column_no: usize,
 }
 
 impl fmt::Display for ErrorMsg {
@@ -68,6 +123,7 @@ impl IntoError for String {
 
 }
 
+
 impl ErrorCreation for ErrorMsg {
     fn add_line(&mut self, line: usize) -> &mut ErrorMsg {
         self.line_no = line;
@@ -107,3 +163,48 @@ impl fmt::Display for WarningMsg {
 at {}:{}:{} in package: {}"#, self.message, self.file_name, self.line_no, self.column_no, self.package_name)
     }
 }
+
+
+#[derive(Debug, Clone)]
+#[allow(unused)]
+pub enum ParseError {
+    ParseError(ErrorInfo),
+    UnexpectedToken(String, usize, usize, PathBuf),
+    ContainsParseErrors // cannot continue parsing
+}
+
+impl fmt::Display for ParseError {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            // TODO:
+            // Add filename for better error messages
+            ParseError::ParseError(error_info) => {
+                let error = error_info.message.clone();
+                let line = error_info.line;
+                let col = error_info.column;
+                let file_name = error_info.file.clone();
+                write!(f, "SyntaxError: {}\nAt {}:{}:{}", error, file_name.to_str().unwrap(), line, col)
+            }
+
+            ParseError::UnexpectedToken(error, line, col, file_name) => {
+                write!(f, "ParseError: {}\nAt {}:{}:{}", error, file_name.to_str().unwrap(), line, col, )
+            }
+
+            ParseError::ContainsParseErrors => {
+                write!(f, "ParseError: cannot parse further files due to the errors")
+            }
+        }
+    }
+}
+
+
+    //ParseError(String, usize, usize, PathBuf),
+    //UnexpectedToken(String, usize, usize, PathBuf),
+    //ContainsParseErrors // cannot continue parsing
+impl From<ErrorInfo> for ParseError {
+    fn from(parse_error: ErrorInfo) -> ParseError {
+        return ParseError::ParseError(parse_error);
+    }
+}
+
+impl std::error::Error for ParseError {}
