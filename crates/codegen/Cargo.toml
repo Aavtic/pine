@@ -6,5 +6,6 @@ edition = "2024"
 [dependencies]
 ast = { path = "../../crates/ast" }
 analyzer = { path = "../../crates/analyzer" }
+errors = { path = "../../crates/errors" }
 
 inkwell = { version = "0.7.0", features = ["llvm21-1"] }
