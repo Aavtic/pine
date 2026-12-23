@@ -330,7 +330,7 @@ fn compile_program(file: PathBuf) {
     let mut parser = Parser::new(tokens, parent);
     let namespace = vec!["main".into()];
     let parser_err = parser
-        .parse(PROJECT_ROOT, namespace.clone(), true, &mut package_info).err();
+        .parse(file.file_name().unwrap().to_str().unwrap().into(), namespace.clone(), true, &mut package_info).err();
 
     if let Some(err) = parser_err {
         for error in parser.get_all_errors() {
