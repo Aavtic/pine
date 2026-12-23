@@ -1,3 +1,4 @@
 /target
 notes.md
 examples/*.o
+examples/project/main
